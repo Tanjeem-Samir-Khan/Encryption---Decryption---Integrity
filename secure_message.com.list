@@ -1,0 +1,892 @@
+EMU8086 GENERATED LISTING. MACHINE CODE <- SOURCE.
+ 
+secure_message.com -- emu8086 assembler version: 4.08  
+ 
+[ 12/7/2026  --  12:27:15 AM ] 
+ 
+===================================================================================================
+[LINE]     LOC: MACHINE CODE                          SOURCE
+===================================================================================================
+ 
+[   1]        :                                       org 100h
+[   2]    0100: E9 B9 05                              jmp main
+[   3]        :                                       
+[   4]        :                                       ; ======================== DATA ========================
+[   5]    0103: 00 00 00 00 00 00 00 00 00 00 00 00   msg_plain db 82 dup (0)
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00       
+[   6]    0155: 00 00 00 00 00 00 00 00 00 00 00 00   msg_enc db 82 dup (0)
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00 00 00 
+                00 00 00 00 00 00 00 00 00 00       
+[   7]    01A7: 00 00                                 text_len dw 0
+[   8]    01A9: 00                                    text_ready db 0
+[   9]    01AA: 1D 00                                 key_value dw 29
+[  10]    01AC: 00 00                                 new_key dw 0
+[  11]    01AE: 00 00                                 unlock_time dw 0
+[  12]    01B0: 63 00                                 expiry_time dw 99
+[  13]    01B2: 00 00                                 clock_value dw 0
+[  14]    01B4: 03 00                                 read_limit dw 3
+[  15]    01B6: 00 00                                 read_count dw 0
+[  16]    01B8: 00 00                                 checksum dw 0
+[  17]    01BA: 00 00                                 checksum_new dw 0
+[  18]    01BC: 01                                    integrity_ok db 1
+[  19]    01BD: 00 00                                 select_start dw 0
+[  20]    01BF: 00 00                                 select_end dw 0
+[  21]        :                                       
+[  22]    01C1: 0D 0A 3D 3D 3D 20 53 45 43 55 52 45   menu_title db 13,10,'=== SECURE MESSAGE SHARING ===',13,10,'$'
+                20 4D 45 53 53 41 47 45 20 53 48 41 
+                52 49 4E 47 20 3D 3D 3D 0D 0A 24    
+[  23]    01E4: 0D 0A                                 menu_text db 13,10
+[  24]    01E6: 31 2E 20 45 6E 63 72 79 70 74 20 6E   db '1. Encrypt new message',13,10
+                65 77 20 6D 65 73 73 61 67 65 0D 0A 
+                                                    
+[  25]    01FE: 32 2E 20 53 65 74 20 75 6E 6C 6F 63   db '2. Set unlock and expiry times',13,10
+                6B 20 61 6E 64 20 65 78 70 69 72 79 
+                20 74 69 6D 65 73 0D 0A             
+[  26]    021E: 33 2E 20 52 65 61 64 2F 64 65 63 72   db '3. Read/decrypt message',13,10
+                79 70 74 20 6D 65 73 73 61 67 65 0D 
+                0A                                  
+[  27]    0237: 34 2E 20 53 65 6C 65 63 74 20 65 6E   db '4. Select encrypted portion',13,10
+                63 72 79 70 74 65 64 20 70 6F 72 74 
+                69 6F 6E 0D 0A                      
+[  28]    0254: 35 2E 20 56 65 72 69 66 79 20 69 6E   db '5. Verify integrity / simulate damage',13,10
+                74 65 67 72 69 74 79 20 2F 20 73 69 
+                6D 75 6C 61 74 65 20 64 61 6D 61 67 
+                65 0D 0A                            
+[  29]    027B: 36 2E 20 52 6F 74 61 74 65 20 6B 65   db '6. Rotate key',13,10
+                79 0D 0A                            
+[  30]    028A: 37 2E 20 53 65 74 20 72 65 61 64 20   db '7. Set read limit',13,10
+                6C 69 6D 69 74 0D 0A                
+[  31]    029D: 38 2E 20 41 64 76 61 6E 63 65 20 73   db '8. Advance simulated clock',13,10
+                69 6D 75 6C 61 74 65 64 20 63 6C 6F 
+                63 6B 0D 0A                         
+[  32]    02B9: 39 2E 20 53 68 6F 77 20 73 74 61 74   db '9. Show status',13,10
+                75 73 0D 0A                         
+[  33]    02C9: 30 2E 20 45 78 69 74 0D 0A 0D 0A 43   db '0. Exit',13,10,13,10,'Choice: $'
+                68 6F 69 63 65 3A 20 24             
+[  34]        :                                       
+[  35]    02DD: 0D 0A 45 6E 74 65 72 20 6D 65 73 73   prompt_msg db 13,10,'Enter message (maximum 80 characters):',13,10,'$'
+                61 67 65 20 28 6D 61 78 69 6D 75 6D 
+                20 38 30 20 63 68 61 72 61 63 74 65 
+                72 73 29 3A 0D 0A 24                
+[  36]    0308: 0D 0A 45 6E 74 65 72 20 6B 65 79 20   prompt_key db 13,10,'Enter key (0-255): $'
+                28 30 2D 32 35 35 29 3A 20 24       
+[  37]    031E: 0D 0A 45 6E 74 65 72 20 75 6E 6C 6F   prompt_unlock db 13,10,'Enter unlock time (0-99): $'
+                63 6B 20 74 69 6D 65 20 28 30 2D 39 
+                39 29 3A 20 24                      
+[  38]    033B: 0D 0A 45 6E 74 65 72 20 65 78 70 69   prompt_expiry db 13,10,'Enter expiry time (0-99): $'
+                72 79 20 74 69 6D 65 20 28 30 2D 39 
+                39 29 3A 20 24                      
+[  39]    0358: 0D 0A 45 6E 74 65 72 20 6D 61 78 69   prompt_limit db 13,10,'Enter maximum successful reads: $'
+                6D 75 6D 20 73 75 63 63 65 73 73 66 
+                75 6C 20 72 65 61 64 73 3A 20 24    
+[  40]    037B: 0D 0A 45 6E 74 65 72 20 73 74 61 72   prompt_start db 13,10,'Enter starting character (1-based): $'
+                74 69 6E 67 20 63 68 61 72 61 63 74 
+                65 72 20 28 31 2D 62 61 73 65 64 29 
+                3A 20 24                            
+[  41]    03A2: 0D 0A 45 6E 74 65 72 20 65 6E 64 69   prompt_end db 13,10,'Enter ending character (1-based): $'
+                6E 67 20 63 68 61 72 61 63 74 65 72 
+                20 28 31 2D 62 61 73 65 64 29 3A 20 
+                24                                  
+[  42]    03C7: 0D 0A 45 6E 74 65 72 20 6E 65 77 20   prompt_newkey db 13,10,'Enter new key (0-255): $'
+                6B 65 79 20 28 30 2D 32 35 35 29 3A 
+                20 24                               
+[  43]        :                                       
+[  44]    03E1: 52 00 24 24 24 24 24 24 24 24 24 24   input_buffer db 82,0,82 dup ('$')
+                24 24 24 24 24 24 24 24 24 24 24 24 
+                24 24 24 24 24 24 24 24 24 24 24 24 
+                24 24 24 24 24 24 24 24 24 24 24 24 
+                24 24 24 24 24 24 24 24 24 24 24 24 
+                24 24 24 24 24 24 24 24 24 24 24 24 
+                24 24 24 24 24 24 24 24 24 24 24 24 
+                                                    
+[  45]    0435: 06 00 24 24 24 24 24 24               dec_buffer db 6,0,6 dup ('$')
+[  46]    043D: 00                                    choice db 0
+[  47]    043E: 00 00                                 number_value dw 0
+[  48]    0440: 00 00                                 position dw 0
+[  49]        :                                       
+[  50]    0442: 0D 0A 45 72 72 6F 72 3A 20 4E 6F 20   err_nomsg db 13,10,'Error: No encrypted message exists.$'
+                65 6E 63 72 79 70 74 65 64 20 6D 65 
+                73 73 61 67 65 20 65 78 69 73 74 73 
+                2E 24                               
+[  51]    0468: 0D 0A 45 72 72 6F 72 3A 20 54 68 65   err_limits db 13,10,'Error: The message cannot be read now.$'
+                20 6D 65 73 73 61 67 65 20 63 61 6E 
+                6E 6F 74 20 62 65 20 72 65 61 64 20 
+                6E 6F 77 2E 24                      
+[  52]    0491: 0D 0A 45 72 72 6F 72 3A 20 52 65 61   err_limit db 13,10,'Error: Read limit reached.$'
+                64 20 6C 69 6D 69 74 20 72 65 61 63 
+                68 65 64 2E 24                      
+[  53]    04AE: 0D 0A 52 65 73 75 6C 74 3A 20 49 4E   err_integrity db 13,10,'Result: INTEGRITY FAILED - message was modified.$'
+                54 45 47 52 49 54 59 20 46 41 49 4C 
+                45 44 20 2D 20 6D 65 73 73 61 67 65 
+                20 77 61 73 20 6D 6F 64 69 66 69 65 
+                64 2E 24                            
+[  54]    04E1: 0D 0A 52 65 73 75 6C 74 3A 20 49 4E   ok_integrity db 13,10,'Result: INTEGRITY OK.$'
+                54 45 47 52 49 54 59 20 4F 4B 2E 24 
+                                                    
+[  55]    04F9: 0D 0A 4D 65 73 73 61 67 65 20 65 6E   ok_encrypt db 13,10,'Message encrypted successfully.$'
+                63 72 79 70 74 65 64 20 73 75 63 63 
+                65 73 73 66 75 6C 6C 79 2E 24       
+[  56]    051B: 0D 0A 4B 65 79 20 72 6F 74 61 74 65   ok_rotate db 13,10,'Key rotated and message re-encrypted successfully.$'
+                64 20 61 6E 64 20 6D 65 73 73 61 67 
+                65 20 72 65 2D 65 6E 63 72 79 70 74 
+                65 64 20 73 75 63 63 65 73 73 66 75 
+                6C 6C 79 2E 24                      
+[  57]    0550: 0D 0A 45 6E 63 72 79 70 74 65 64 20   ok_select db 13,10,'Encrypted portion selected.$'
+                70 6F 72 74 69 6F 6E 20 73 65 6C 65 
+                63 74 65 64 2E 24                   
+[  58]    056E: 0D 0A 43 69 70 68 65 72 20 74 65 78   msg_cipher db 13,10,'Cipher text: $'
+                74 3A 20 24                         
+[  59]    057E: 0D 0A 50 6C 61 69 6E 20 74 65 78 74   msg_plainout db 13,10,'Plain text: $'
+                3A 20 24                            
+[  60]    058D: 0D 0A 4F 6E 65 20 65 6E 63 72 79 70   msg_damaged db 13,10,'One encrypted byte was changed for testing.$'
+                74 65 64 20 62 79 74 65 20 77 61 73 
+                20 63 68 61 6E 67 65 64 20 66 6F 72 
+                20 74 65 73 74 69 6E 67 2E 24       
+[  61]    05BB: 0D 0A 54 68 65 20 6D 65 73 73 61 67   msg_notallowed db 13,10,'The message is locked or expired.$'
+                65 20 69 73 20 6C 6F 63 6B 65 64 20 
+                6F 72 20 65 78 70 69 72 65 64 2E 24 
+                                                    
+[  62]    05DF: 0D 0A 53 75 63 63 65 73 73 66 75 6C   msg_readcount db 13,10,'Successful reads exhausted.$'
+                20 72 65 61 64 73 20 65 78 68 61 75 
+                73 74 65 64 2E 24                   
+[  63]        :                                       
+[  64]    05FD: 0D 0A 2D 2D 2D 20 53 54 41 54 55 53   status_title db 13,10,'--- STATUS ---',13,10,'$'
+                20 2D 2D 2D 0D 0A 24                
+[  65]    0610: 4B 65 79 3A 20 24                     status_key db 'Key: $'
+[  66]    0616: 43 6C 6F 63 6B 3A 20 24               status_clock db 'Clock: $'
+[  67]    061E: 55 6E 6C 6F 63 6B 3A 20 24            status_unlock db 'Unlock: $'
+[  68]    0627: 45 78 70 69 72 79 3A 20 24            status_expiry db 'Expiry: $'
+[  69]    0630: 52 65 61 64 20 6C 69 6D 69 74 3A 20   status_limit db 'Read limit: $'
+                24                                  
+[  70]    063D: 52 65 61 64 73 3A 20 24               status_reads db 'Reads: $'
+[  71]    0645: 4D 65 73 73 61 67 65 20 6C 65 6E 67   status_len db 'Message length: $'
+                74 68 3A 20 24                      
+[  72]    0656: 53 65 6C 65 63 74 65 64 20 70 6F 72   status_select db 'Selected portion: $'
+                74 69 6F 6E 3A 20 24                
+[  73]    0669: 49 6E 74 65 67 72 69 74 79 3A 20 24   status_integrity db 'Integrity: $'
+                                                    
+[  74]    0675: 4D 65 73 73 61 67 65 20 73 74 61 74   status_ready db 'Message state: ready',13,10,'$'
+                65 3A 20 72 65 61 64 79 0D 0A 24    
+[  75]    068C: 4D 65 73 73 61 67 65 20 73 74 61 74   status_empty db 'Message state: empty',13,10,'$'
+                65 3A 20 65 6D 70 74 79 0D 0A 24    
+[  76]    06A3: 56 41 4C 49 44 0D 0A 24               status_valid db 'VALID',13,10,'$'
+[  77]    06AB: 4D 4F 44 49 46 49 45 44 0D 0A 24      status_invalid db 'MODIFIED',13,10,'$'
+[  78]    06B6: 0D 0A 24                              newline db 13,10,'$'
+[  79]    06B9: 2C 20 24                              comma db ', $'
+[  80]        :                                       
+[  81]        :                                       ; ======================== CODE ========================
+[  82]        :                                       
+[  83]    06BC:                                       main:
+[  84]    06BC: 8C C8                                 mov ax, cs
+[  85]    06BE: 8E D8                                 mov ds, ax
+[  86]        :                                       
+[  87]    06C0:                                       menu_loop:
+[  88]    06C0: BA C1 01                              mov dx, offset menu_title
+[  89]    06C3: B4 09                                 mov ah, 09h
+[  90]    06C5: CD 21                                 int 21h
+[  91]        :                                       
+[  92]    06C7: BA E4 01                              mov dx, offset menu_text
+[  93]    06CA: B4 09                                 mov ah, 09h
+[  94]    06CC: CD 21                                 int 21h
+[  95]        :                                       
+[  96]    06CE: B4 01                                 mov ah, 01h
+[  97]    06D0: CD 21                                 int 21h
+[  98]    06D2: A2 3D 04                              mov choice, al
+[  99]        :                                       
+[ 100]    06D5: 80 3E 3D 04 31                        cmp choice, '1'
+[ 101]    06DA: 74 5C                                 je encrypt_menu
+[ 102]    06DC: 80 3E 3D 04 32                        cmp choice, '2'
+[ 103]    06E1: 75 03 E9 C5 01                        je times_menu
+[ 104]    06E6: 80 3E 3D 04 33                        cmp choice, '3'
+[ 105]    06EB: 75 03 E9 55 01                        je read_menu
+[ 106]    06F0: 80 3E 3D 04 34                        cmp choice, '4'
+[ 107]    06F5: 75 03 E9 49 02                        je select_menu
+[ 108]    06FA: 80 3E 3D 04 35                        cmp choice, '5'
+[ 109]    06FF: 75 03 E9 D6 02                        je integrity_menu
+[ 110]    0704: 80 3E 3D 04 36                        cmp choice, '6'
+[ 111]    0709: 75 03 E9 23 03                        je rotate_menu
+[ 112]    070E: 80 3E 3D 04 37                        cmp choice, '7'
+[ 113]    0713: 75 03 E9 E9 01                        je limit_menu
+[ 114]    0718: 80 3E 3D 04 38                        cmp choice, '8'
+[ 115]    071D: 75 03 E9 0C 02                        je advance_menu
+[ 116]    0722: 80 3E 3D 04 39                        cmp choice, '9'
+[ 117]    0727: 75 03 E9 83 03                        je status_menu
+[ 118]    072C: 80 3E 3D 04 30                        cmp choice, '0'
+[ 119]    0731: 75 03 E9 5C 05                        je exit_program
+[ 120]        :                                       
+[ 121]    0736: EB 88                                 jmp menu_loop
+[ 122]        :                                       
+[ 123]        :                                       ; ======================== FEATURE 1 ========================
+[ 124]        :                                       ; Dynamic encryption/decryption and partial encryption
+[ 125]    0738:                                       encrypt_menu:
+[ 126]    0738: BA DD 02                              mov dx, offset prompt_msg
+[ 127]    073B: B4 09                                 mov ah, 09h
+[ 128]    073D: CD 21                                 int 21h
+[ 129]        :                                       
+[ 130]    073F: BA E1 03                              mov dx, offset input_buffer
+[ 131]    0742: B4 0A                                 mov ah, 0ah
+[ 132]    0744: CD 21                                 int 21h
+[ 133]        :                                       
+[ 134]    0746: 8A 1E E2 03                           mov bl, input_buffer[1]
+[ 135]    074A: B7 00                                 mov bh, 0
+[ 136]    074C: 89 1E A7 01                           mov text_len, bx
+[ 137]        :                                       
+[ 138]    0750: BE 00 00                              mov si, 0
+[ 139]    0753:                                       clear_message:
+[ 140]    0753: 83 FE 52                              cmp si, 82
+[ 141]    0756: 73 0D                                 jae copy_plain
+[ 142]    0758: C6 84 03 01 00                        mov msg_plain[si], 0
+[ 143]    075D: C6 84 55 01 00                        mov msg_enc[si], 0
+[ 144]    0762: 46                                    inc si
+[ 145]    0763: EB EE                                 jmp clear_message
+[ 146]        :                                       
+[ 147]    0765:                                       copy_plain:
+[ 148]    0765: BE 00 00                              mov si, 0
+[ 149]    0768:                                       copy_loop:
+[ 150]    0768: 3B 36 A7 01                           cmp si, text_len
+[ 151]    076C: 73 0F                                 jae copy_done
+[ 152]    076E: 8A 84 E3 03                           mov al, input_buffer[si+2]
+[ 153]    0772: 88 84 03 01                           mov msg_plain[si], al
+[ 154]    0776: 88 84 55 01                           mov msg_enc[si], al
+[ 155]    077A: 46                                    inc si
+[ 156]    077B: EB EB                                 jmp copy_loop
+[ 157]    077D:                                       copy_done:
+[ 158]    077D: 8B 36 A7 01                           mov si, text_len
+[ 159]    0781: C6 84 03 01 00                        mov msg_plain[si], 0
+[ 160]    0786: C6 84 55 01 00                        mov msg_enc[si], 0
+[ 161]        :                                       
+[ 162]    078B: BA 08 03                              mov dx, offset prompt_key
+[ 163]    078E: B4 09                                 mov ah, 09h
+[ 164]    0790: CD 21                                 int 21h
+[ 165]    0792: E8 07 04                              call read_decimal
+[ 166]    0795: 81 3E 3E 04 FF 00                     cmp number_value, 255
+[ 167]    079B: 77 08                                 ja encrypt_default_key
+[ 168]    079D: A1 3E 04                              mov ax, number_value
+[ 169]    07A0: A3 AA 01                              mov key_value, ax
+[ 170]    07A3: EB 06                                 jmp encrypt_all
+[ 171]        :                                       
+[ 172]    07A5:                                       encrypt_default_key:
+[ 173]    07A5: C7 06 AA 01 1D 00                     mov key_value, 29
+[ 174]        :                                       
+[ 175]    07AB:                                       encrypt_all:
+[ 176]    07AB: BE 00 00                              mov si, 0
+[ 177]    07AE: A1 AA 01                              mov ax, key_value
+[ 178]    07B1: C7 06 BD 01 01 00                     mov select_start, 1
+[ 179]    07B7: 8B 1E A7 01                           mov bx, text_len
+[ 180]    07BB: 89 1E BF 01                           mov select_end, bx
+[ 181]    07BF: C7 06 B6 01 00 00                     mov read_count, 0
+[ 182]    07C5: E8 24 00                              call encrypt_selected_range
+[ 183]    07C8: E8 9E 04                              call calculate_checksum
+[ 184]    07CB: A3 B8 01                              mov checksum, ax
+[ 185]    07CE: C6 06 A9 01 01                        mov text_ready, 1
+[ 186]    07D3: C6 06 BC 01 01                        mov integrity_ok, 1
+[ 187]        :                                       
+[ 188]    07D8: BA F9 04                              mov dx, offset ok_encrypt
+[ 189]    07DB: B4 09                                 mov ah, 09h
+[ 190]    07DD: CD 21                                 int 21h
+[ 191]        :                                       
+[ 192]    07DF: BA 6E 05                              mov dx, offset msg_cipher
+[ 193]    07E2: B4 09                                 mov ah, 09h
+[ 194]    07E4: CD 21                                 int 21h
+[ 195]    07E6: E8 1A 04                              call print_cipher
+[ 196]    07E9: E9 D4 FE                              jmp menu_loop
+[ 197]        :                                       
+[ 198]        :                                       ; Encrypt bytes in [start,end] using key XOR position.
+[ 199]        :                                       ; Position is 1-based for the formula.
+[ 200]    07EC:                                       encrypt_selected_range:
+[ 201]    07EC: A1 BD 01                              mov ax, select_start
+[ 202]    07EF: 3D 01 00                              cmp ax, 1
+[ 203]    07F2: 72 50                                 jb encrypt_range_done
+[ 204]    07F4: 8B 1E A7 01                           mov bx, text_len
+[ 205]    07F8: 3B C3                                 cmp ax, bx
+[ 206]    07FA: 77 48                                 ja encrypt_range_done
+[ 207]        :                                       
+[ 208]    07FC: A1 BF 01                              mov ax, select_end
+[ 209]    07FF: 3D 01 00                              cmp ax, 1
+[ 210]    0802: 72 40                                 jb encrypt_range_done
+[ 211]    0804: 8B 1E A7 01                           mov bx, text_len
+[ 212]    0808: 3B C3                                 cmp ax, bx
+[ 213]    080A: 77 38                                 ja encrypt_range_done
+[ 214]        :                                       
+[ 215]    080C: A1 BD 01                              mov ax, select_start
+[ 216]    080F: 8B 1E BF 01                           mov bx, select_end
+[ 217]    0813: 3B C3                                 cmp ax, bx
+[ 218]    0815: 77 2D                                 ja encrypt_range_done
+[ 219]        :                                       
+[ 220]    0817: A3 40 04                              mov position, ax
+[ 221]    081A:                                       encrypt_range_loop:
+[ 222]    081A: A1 40 04                              mov ax, position
+[ 223]    081D: 3B 06 BF 01                           cmp ax, select_end
+[ 224]    0821: 77 21                                 ja encrypt_range_done
+[ 225]        :                                       
+[ 226]    0823: 8B 36 40 04                           mov si, position
+[ 227]    0827: 4E                                    dec si
+[ 228]    0828: 8A 84 55 01                           mov al, msg_enc[si]
+[ 229]    082C: B4 00                                 mov ah, 0
+[ 230]    082E: 8B 1E 40 04                           mov bx, position
+[ 231]    0832: 8B 0E AA 01                           mov cx, key_value
+[ 232]    0836: 33 CB                                 xor cx, bx
+[ 233]    0838: 32 C1                                 xor al, cl
+[ 234]    083A: 88 84 55 01                           mov msg_enc[si], al
+[ 235]        :                                       
+[ 236]    083E: FF 06 40 04                           inc position
+[ 237]    0842: EB D6                                 jmp encrypt_range_loop
+[ 238]    0844:                                       encrypt_range_done:
+[ 239]    0844: C3                                    ret
+[ 240]        :                                       
+[ 241]        :                                       ; ======================== FEATURE 2 ========================
+[ 242]        :                                       ; Scheduled access and read limit
+[ 243]    0845:                                       read_menu:
+[ 244]    0845: 80 3E A9 01 01                        cmp text_ready, 1
+[ 245]    084A: 75 32                                 jne read_no_message
+[ 246]        :                                       
+[ 247]    084C: A1 B6 01                              mov ax, read_count
+[ 248]    084F: 3B 06 B4 01                           cmp ax, read_limit
+[ 249]    0853: 73 33                                 jae read_limit_reached
+[ 250]        :                                       
+[ 251]    0855: A1 B2 01                              mov ax, clock_value
+[ 252]    0858: 3B 06 AE 01                           cmp ax, unlock_time
+[ 253]    085C: 72 34                                 jb read_not_allowed
+[ 254]    085E: 3B 06 B0 01                           cmp ax, expiry_time
+[ 255]    0862: 77 2E                                 ja read_not_allowed
+[ 256]        :                                       
+[ 257]    0864: E8 02 04                              call calculate_checksum
+[ 258]    0867: 3B 16 B8 01                           cmp dx, checksum
+[ 259]    086B: 75 2F                                 jne read_integrity_error
+[ 260]        :                                       
+[ 261]    086D: BA 7E 05                              mov dx, offset msg_plainout
+[ 262]    0870: B4 09                                 mov ah, 09h
+[ 263]    0872: CD 21                                 int 21h
+[ 264]    0874: E8 B1 03                              call print_plain
+[ 265]        :                                       
+[ 266]    0877: FF 06 B6 01                           inc read_count
+[ 267]    087B: E9 42 FE                              jmp menu_loop
+[ 268]        :                                       
+[ 269]    087E:                                       read_no_message:
+[ 270]    087E: BA 42 04                              mov dx, offset err_nomsg
+[ 271]    0881: B4 09                                 mov ah, 09h
+[ 272]    0883: CD 21                                 int 21h
+[ 273]    0885: E9 38 FE                              jmp menu_loop
+[ 274]        :                                       
+[ 275]    0888:                                       read_limit_reached:
+[ 276]    0888: BA DF 05                              mov dx, offset msg_readcount
+[ 277]    088B: B4 09                                 mov ah, 09h
+[ 278]    088D: CD 21                                 int 21h
+[ 279]    088F: E9 2E FE                              jmp menu_loop
+[ 280]        :                                       
+[ 281]    0892:                                       read_not_allowed:
+[ 282]    0892: BA BB 05                              mov dx, offset msg_notallowed
+[ 283]    0895: B4 09                                 mov ah, 09h
+[ 284]    0897: CD 21                                 int 21h
+[ 285]    0899: E9 24 FE                              jmp menu_loop
+[ 286]        :                                       
+[ 287]    089C:                                       read_integrity_error:
+[ 288]    089C: C6 06 BC 01 00                        mov integrity_ok, 0
+[ 289]    08A1: BA AE 04                              mov dx, offset err_integrity
+[ 290]    08A4: B4 09                                 mov ah, 09h
+[ 291]    08A6: CD 21                                 int 21h
+[ 292]    08A8: E9 15 FE                              jmp menu_loop
+[ 293]        :                                       
+[ 294]    08AB:                                       times_menu:
+[ 295]    08AB: BA 1E 03                              mov dx, offset prompt_unlock
+[ 296]    08AE: B4 09                                 mov ah, 09h
+[ 297]    08B0: CD 21                                 int 21h
+[ 298]    08B2: E8 E7 02                              call read_decimal
+[ 299]    08B5: A1 3E 04                              mov ax, number_value
+[ 300]    08B8: 3D 63 00                              cmp ax, 99
+[ 301]    08BB: 77 35                                 ja times_invalid
+[ 302]    08BD: A3 AE 01                              mov unlock_time, ax
+[ 303]        :                                       
+[ 304]    08C0: BA 3B 03                              mov dx, offset prompt_expiry
+[ 305]    08C3: B4 09                                 mov ah, 09h
+[ 306]    08C5: CD 21                                 int 21h
+[ 307]    08C7: E8 D2 02                              call read_decimal
+[ 308]    08CA: A1 3E 04                              mov ax, number_value
+[ 309]    08CD: 3D 63 00                              cmp ax, 99
+[ 310]    08D0: 77 20                                 ja times_invalid
+[ 311]    08D2: A3 B0 01                              mov expiry_time, ax
+[ 312]        :                                       
+[ 313]    08D5: A1 AE 01                              mov ax, unlock_time
+[ 314]    08D8: 3B 06 B0 01                           cmp ax, expiry_time
+[ 315]    08DC: 77 03                                 ja times_swap
+[ 316]    08DE: E9 DF FD                              jmp menu_loop
+[ 317]        :                                       
+[ 318]    08E1:                                       times_swap:
+[ 319]    08E1: A1 AE 01                              mov ax, unlock_time
+[ 320]    08E4: 8B 1E B0 01                           mov bx, expiry_time
+[ 321]    08E8: 89 1E AE 01                           mov unlock_time, bx
+[ 322]    08EC: A3 B0 01                              mov expiry_time, ax
+[ 323]    08EF: E9 CE FD                              jmp menu_loop
+[ 324]        :                                       
+[ 325]    08F2:                                       times_invalid:
+[ 326]    08F2: C7 06 AE 01 00 00                     mov unlock_time, 0
+[ 327]    08F8: C7 06 B0 01 63 00                     mov expiry_time, 99
+[ 328]    08FE: E9 BF FD                              jmp menu_loop
+[ 329]        :                                       
+[ 330]    0901:                                       limit_menu:
+[ 331]    0901: BA 58 03                              mov dx, offset prompt_limit
+[ 332]    0904: B4 09                                 mov ah, 09h
+[ 333]    0906: CD 21                                 int 21h
+[ 334]    0908: E8 91 02                              call read_decimal
+[ 335]    090B: A1 3E 04                              mov ax, number_value
+[ 336]    090E: 3D 63 00                              cmp ax, 99
+[ 337]    0911: 77 0C                                 ja limit_default
+[ 338]    0913: A3 B4 01                              mov read_limit, ax
+[ 339]    0916: C7 06 B6 01 00 00                     mov read_count, 0
+[ 340]    091C: E9 A1 FD                              jmp menu_loop
+[ 341]        :                                       
+[ 342]    091F:                                       limit_default:
+[ 343]    091F: C7 06 B4 01 03 00                     mov read_limit, 3
+[ 344]    0925: C7 06 B6 01 00 00                     mov read_count, 0
+[ 345]    092B: E9 92 FD                              jmp menu_loop
+[ 346]        :                                       
+[ 347]    092E:                                       advance_menu:
+[ 348]    092E: FF 06 B2 01                           inc clock_value
+[ 349]    0932: A1 B2 01                              mov ax, clock_value
+[ 350]    0935: 3D 64 00                              cmp ax, 100
+[ 351]    0938: 72 06                                 jb advance_done
+[ 352]    093A: C7 06 B2 01 00 00                     mov clock_value, 0
+[ 353]    0940:                                       advance_done:
+[ 354]    0940: E9 7D FD                              jmp menu_loop
+[ 355]        :                                       
+[ 356]        :                                       ; ======================== FEATURE 3 ========================
+[ 357]        :                                       ; Selective encryption, integrity, and key rotation
+[ 358]    0943:                                       select_menu:
+[ 359]    0943: 80 3E A9 01 01                        cmp text_ready, 1
+[ 360]    0948: 75 75                                 jne select_no_message
+[ 361]        :                                       
+[ 362]    094A: BA 7B 03                              mov dx, offset prompt_start
+[ 363]    094D: B4 09                                 mov ah, 09h
+[ 364]    094F: CD 21                                 int 21h
+[ 365]    0951: E8 48 02                              call read_decimal
+[ 366]    0954: A1 3E 04                              mov ax, number_value
+[ 367]    0957: A3 BD 01                              mov select_start, ax
+[ 368]        :                                       
+[ 369]    095A: BA A2 03                              mov dx, offset prompt_end
+[ 370]    095D: B4 09                                 mov ah, 09h
+[ 371]    095F: CD 21                                 int 21h
+[ 372]    0961: E8 38 02                              call read_decimal
+[ 373]    0964: A1 3E 04                              mov ax, number_value
+[ 374]    0967: A3 BF 01                              mov select_end, ax
+[ 375]        :                                       
+[ 376]    096A: A1 BD 01                              mov ax, select_start
+[ 377]    096D: 3D 01 00                              cmp ax, 1
+[ 378]    0970: 72 57                                 jb select_invalid
+[ 379]    0972: 8B 1E A7 01                           mov bx, text_len
+[ 380]    0976: 3B C3                                 cmp ax, bx
+[ 381]    0978: 77 4F                                 ja select_invalid
+[ 382]        :                                       
+[ 383]    097A: A1 BF 01                              mov ax, select_end
+[ 384]    097D: 3D 01 00                              cmp ax, 1
+[ 385]    0980: 72 47                                 jb select_invalid
+[ 386]    0982: 8B 1E A7 01                           mov bx, text_len
+[ 387]    0986: 3B C3                                 cmp ax, bx
+[ 388]    0988: 77 3F                                 ja select_invalid
+[ 389]        :                                       
+[ 390]    098A: A1 BD 01                              mov ax, select_start
+[ 391]    098D: 3B 06 BF 01                           cmp ax, select_end
+[ 392]    0991: 77 36                                 ja select_invalid
+[ 393]        :                                       
+[ 394]    0993: BE 00 00                              mov si, 0
+[ 395]    0996:                                       restore_loop:
+[ 396]    0996: 3B 36 A7 01                           cmp si, text_len
+[ 397]    099A: 73 0B                                 jae restore_done
+[ 398]    099C: 8A 84 03 01                           mov al, msg_plain[si]
+[ 399]    09A0: 88 84 55 01                           mov msg_enc[si], al
+[ 400]    09A4: 46                                    inc si
+[ 401]    09A5: EB EF                                 jmp restore_loop
+[ 402]    09A7:                                       restore_done:
+[ 403]    09A7: E8 42 FE                              call encrypt_selected_range
+[ 404]    09AA: E8 BC 02                              call calculate_checksum
+[ 405]    09AD: A3 B8 01                              mov checksum, ax
+[ 406]    09B0: C6 06 BC 01 01                        mov integrity_ok, 1
+[ 407]        :                                       
+[ 408]    09B5: BA 50 05                              mov dx, offset ok_select
+[ 409]    09B8: B4 09                                 mov ah, 09h
+[ 410]    09BA: CD 21                                 int 21h
+[ 411]    09BC: E9 01 FD                              jmp menu_loop
+[ 412]        :                                       
+[ 413]    09BF:                                       select_no_message:
+[ 414]    09BF: BA 42 04                              mov dx, offset err_nomsg
+[ 415]    09C2: B4 09                                 mov ah, 09h
+[ 416]    09C4: CD 21                                 int 21h
+[ 417]    09C6: E9 F7 FC                              jmp menu_loop
+[ 418]        :                                       
+[ 419]    09C9:                                       select_invalid:
+[ 420]    09C9: C7 06 BD 01 01 00                     mov select_start, 1
+[ 421]    09CF: 8B 1E A7 01                           mov bx, text_len
+[ 422]    09D3: 89 1E BF 01                           mov select_end, bx
+[ 423]    09D7: E9 E6 FC                              jmp menu_loop
+[ 424]        :                                       
+[ 425]    09DA:                                       integrity_menu:
+[ 426]    09DA: 80 3E A9 01 01                        cmp text_ready, 1
+[ 427]    09DF: 75 46                                 jne integrity_no_message
+[ 428]        :                                       
+[ 429]        :                                       ; Verify first
+[ 430]    09E1: E8 85 02                              call calculate_checksum
+[ 431]    09E4: 3B 16 B8 01                           cmp dx, checksum
+[ 432]    09E8: 75 0E                                 jne integrity_failed
+[ 433]        :                                       
+[ 434]    09EA: BA E1 04                              mov dx, offset ok_integrity
+[ 435]    09ED: B4 09                                 mov ah, 09h
+[ 436]    09EF: CD 21                                 int 21h
+[ 437]    09F1: C6 06 BC 01 01                        mov integrity_ok, 1
+[ 438]    09F6: EB 0C                                 jmp damage_prompt
+[ 439]        :                                       
+[ 440]    09F8:                                       integrity_failed:
+[ 441]    09F8: BA AE 04                              mov dx, offset err_integrity
+[ 442]    09FB: B4 09                                 mov ah, 09h
+[ 443]    09FD: CD 21                                 int 21h
+[ 444]    09FF: C6 06 BC 01 00                        mov integrity_ok, 0
+[ 445]        :                                       
+[ 446]    0A04:                                       damage_prompt:
+[ 447]        :                                       ; Simulate unauthorized modification of the first encrypted character
+[ 448]    0A04: 83 3E A7 01 00                        cmp text_len, 0
+[ 449]    0A09: 74 1C                                 je integrity_no_message
+[ 450]    0A0B: BE 00 00                              mov si, 0
+[ 451]    0A0E: 8A 84 55 01                           mov al, msg_enc[si]
+[ 452]    0A12: 34 01                                 xor al, 1
+[ 453]    0A14: 88 84 55 01                           mov msg_enc[si], al
+[ 454]    0A18: C6 06 BC 01 00                        mov integrity_ok, 0
+[ 455]    0A1D: BA 8D 05                              mov dx, offset msg_damaged
+[ 456]    0A20: B4 09                                 mov ah, 09h
+[ 457]    0A22: CD 21                                 int 21h
+[ 458]    0A24: E9 99 FC                              jmp menu_loop
+[ 459]        :                                       
+[ 460]    0A27:                                       integrity_no_message:
+[ 461]    0A27: BA 42 04                              mov dx, offset err_nomsg
+[ 462]    0A2A: B4 09                                 mov ah, 09h
+[ 463]    0A2C: CD 21                                 int 21h
+[ 464]    0A2E: E9 8F FC                              jmp menu_loop
+[ 465]        :                                       
+[ 466]    0A31:                                       rotate_menu:
+[ 467]    0A31: 80 3E A9 01 01                        cmp text_ready, 1
+[ 468]    0A36: 75 6D                                 jne rotate_no_message
+[ 469]        :                                       
+[ 470]    0A38: BA C7 03                              mov dx, offset prompt_newkey
+[ 471]    0A3B: B4 09                                 mov ah, 09h
+[ 472]    0A3D: CD 21                                 int 21h
+[ 473]    0A3F: E8 5A 01                              call read_decimal
+[ 474]    0A42: 81 3E 3E 04 FF 00                     cmp number_value, 255
+[ 475]    0A48: 77 58                                 ja rotate_done
+[ 476]        :                                       
+[ 477]        :                                       ; Decrypt existing text back to plaintext (using old key)
+[ 478]    0A4A: BE 00 00                              mov si, 0
+[ 479]    0A4D:                                       rotate_restore_loop:
+[ 480]    0A4D: 3B 36 A7 01                           cmp si, text_len
+[ 481]    0A51: 73 0B                                 jae rotate_restore_done
+[ 482]    0A53: 8A 84 03 01                           mov al, msg_plain[si]
+[ 483]    0A57: 88 84 55 01                           mov msg_enc[si], al
+[ 484]    0A5B: 46                                    inc si
+[ 485]    0A5C: EB EF                                 jmp rotate_restore_loop
+[ 486]    0A5E:                                       rotate_restore_done:
+[ 487]        :                                       
+[ 488]    0A5E: A1 3E 04                              mov ax, number_value
+[ 489]    0A61: A3 AA 01                              mov key_value, ax
+[ 490]        :                                       
+[ 491]    0A64: BE 00 00                              mov si, 0
+[ 492]    0A67:                                       rotate_encrypt_loop:
+[ 493]    0A67: 3B 36 A7 01                           cmp si, text_len
+[ 494]    0A6B: 73 15                                 jae rotate_encrypt_done
+[ 495]    0A6D: 8B DE                                 mov bx, si
+[ 496]    0A6F: 43                                    inc bx
+[ 497]    0A70: A1 AA 01                              mov ax, key_value
+[ 498]    0A73: 8A C8                                 mov cl, al
+[ 499]    0A75: 8A D3                                 mov dl, bl
+[ 500]    0A77: 32 CA                                 xor cl, dl
+[ 501]    0A79: 32 C1                                 xor al, cl
+[ 502]    0A7B: 88 84 55 01                           mov msg_enc[si], al
+[ 503]    0A7F: 46                                    inc si
+[ 504]    0A80: EB E5                                 jmp rotate_encrypt_loop
+[ 505]    0A82:                                       rotate_encrypt_done:
+[ 506]        :                                       
+[ 507]    0A82: C7 06 BD 01 01 00                     mov select_start, 1
+[ 508]    0A88: 8B 1E A7 01                           mov bx, text_len
+[ 509]    0A8C: 89 1E BF 01                           mov select_end, bx
+[ 510]    0A90: E8 D6 01                              call calculate_checksum
+[ 511]    0A93: A3 B8 01                              mov checksum, ax
+[ 512]    0A96: C6 06 BC 01 01                        mov integrity_ok, 1
+[ 513]        :                                       
+[ 514]    0A9B: BA 1B 05                              mov dx, offset ok_rotate
+[ 515]    0A9E: B4 09                                 mov ah, 09h
+[ 516]    0AA0: CD 21                                 int 21h
+[ 517]    0AA2:                                       rotate_done:
+[ 518]    0AA2: E9 1B FC                              jmp menu_loop
+[ 519]        :                                       
+[ 520]    0AA5:                                       rotate_no_message:
+[ 521]    0AA5: BA 42 04                              mov dx, offset err_nomsg
+[ 522]    0AA8: B4 09                                 mov ah, 09h
+[ 523]    0AAA: CD 21                                 int 21h
+[ 524]    0AAC: E9 11 FC                              jmp menu_loop
+[ 525]        :                                       
+[ 526]        :                                       ; ======================== STATUS ========================
+[ 527]    0AAF:                                       status_menu:
+[ 528]    0AAF: BA FD 05                              mov dx, offset status_title
+[ 529]    0AB2: B4 09                                 mov ah, 09h
+[ 530]    0AB4: CD 21                                 int 21h
+[ 531]        :                                       
+[ 532]    0AB6: BA 10 06                              mov dx, offset status_key
+[ 533]    0AB9: B4 09                                 mov ah, 09h
+[ 534]    0ABB: CD 21                                 int 21h
+[ 535]    0ABD: A1 AA 01                              mov ax, key_value
+[ 536]    0AC0: E8 23 01                              call print_decimal
+[ 537]        :                                       
+[ 538]    0AC3: BA B6 06                              mov dx, offset newline
+[ 539]    0AC6: B4 09                                 mov ah, 09h
+[ 540]    0AC8: CD 21                                 int 21h
+[ 541]        :                                       
+[ 542]    0ACA: BA 16 06                              mov dx, offset status_clock
+[ 543]    0ACD: B4 09                                 mov ah, 09h
+[ 544]    0ACF: CD 21                                 int 21h
+[ 545]    0AD1: A1 B2 01                              mov ax, clock_value
+[ 546]    0AD4: E8 0F 01                              call print_decimal
+[ 547]        :                                       
+[ 548]    0AD7: BA B6 06                              mov dx, offset newline
+[ 549]    0ADA: B4 09                                 mov ah, 09h
+[ 550]    0ADC: CD 21                                 int 21h
+[ 551]        :                                       
+[ 552]    0ADE: BA 1E 06                              mov dx, offset status_unlock
+[ 553]    0AE1: B4 09                                 mov ah, 09h
+[ 554]    0AE3: CD 21                                 int 21h
+[ 555]    0AE5: A1 AE 01                              mov ax, unlock_time
+[ 556]    0AE8: E8 FB 00                              call print_decimal
+[ 557]        :                                       
+[ 558]    0AEB: BA B6 06                              mov dx, offset newline
+[ 559]    0AEE: B4 09                                 mov ah, 09h
+[ 560]    0AF0: CD 21                                 int 21h
+[ 561]        :                                       
+[ 562]    0AF2: BA 27 06                              mov dx, offset status_expiry
+[ 563]    0AF5: B4 09                                 mov ah, 09h
+[ 564]    0AF7: CD 21                                 int 21h
+[ 565]    0AF9: A1 B0 01                              mov ax, expiry_time
+[ 566]    0AFC: E8 E7 00                              call print_decimal
+[ 567]        :                                       
+[ 568]    0AFF: BA B6 06                              mov dx, offset newline
+[ 569]    0B02: B4 09                                 mov ah, 09h
+[ 570]    0B04: CD 21                                 int 21h
+[ 571]        :                                       
+[ 572]    0B06: BA 30 06                              mov dx, offset status_limit
+[ 573]    0B09: B4 09                                 mov ah, 09h
+[ 574]    0B0B: CD 21                                 int 21h
+[ 575]    0B0D: A1 B4 01                              mov ax, read_limit
+[ 576]    0B10: E8 D3 00                              call print_decimal
+[ 577]        :                                       
+[ 578]    0B13: BA B6 06                              mov dx, offset newline
+[ 579]    0B16: B4 09                                 mov ah, 09h
+[ 580]    0B18: CD 21                                 int 21h
+[ 581]        :                                       
+[ 582]    0B1A: BA 3D 06                              mov dx, offset status_reads
+[ 583]    0B1D: B4 09                                 mov ah, 09h
+[ 584]    0B1F: CD 21                                 int 21h
+[ 585]    0B21: A1 B6 01                              mov ax, read_count
+[ 586]    0B24: E8 BF 00                              call print_decimal
+[ 587]        :                                       
+[ 588]    0B27: BA B6 06                              mov dx, offset newline
+[ 589]    0B2A: B4 09                                 mov ah, 09h
+[ 590]    0B2C: CD 21                                 int 21h
+[ 591]        :                                       
+[ 592]    0B2E: BA 45 06                              mov dx, offset status_len
+[ 593]    0B31: B4 09                                 mov ah, 09h
+[ 594]    0B33: CD 21                                 int 21h
+[ 595]    0B35: A1 A7 01                              mov ax, text_len
+[ 596]    0B38: E8 AB 00                              call print_decimal
+[ 597]        :                                       
+[ 598]    0B3B: BA B6 06                              mov dx, offset newline
+[ 599]    0B3E: B4 09                                 mov ah, 09h
+[ 600]    0B40: CD 21                                 int 21h
+[ 601]        :                                       
+[ 602]    0B42: BA 56 06                              mov dx, offset status_select
+[ 603]    0B45: B4 09                                 mov ah, 09h
+[ 604]    0B47: CD 21                                 int 21h
+[ 605]    0B49: A1 BD 01                              mov ax, select_start
+[ 606]    0B4C: E8 97 00                              call print_decimal
+[ 607]    0B4F: BA B9 06                              mov dx, offset comma
+[ 608]    0B52: B4 09                                 mov ah, 09h
+[ 609]    0B54: CD 21                                 int 21h
+[ 610]    0B56: A1 BF 01                              mov ax, select_end
+[ 611]    0B59: E8 8A 00                              call print_decimal
+[ 612]        :                                       
+[ 613]    0B5C: BA B6 06                              mov dx, offset newline
+[ 614]    0B5F: B4 09                                 mov ah, 09h
+[ 615]    0B61: CD 21                                 int 21h
+[ 616]        :                                       
+[ 617]    0B63: BA 69 06                              mov dx, offset status_integrity
+[ 618]    0B66: B4 09                                 mov ah, 09h
+[ 619]    0B68: CD 21                                 int 21h
+[ 620]    0B6A: 80 3E BC 01 01                        cmp integrity_ok, 1
+[ 621]    0B6F: 74 09                                 je status_integrity_valid
+[ 622]    0B71: BA AB 06                              mov dx, offset status_invalid
+[ 623]    0B74: B4 09                                 mov ah, 09h
+[ 624]    0B76: CD 21                                 int 21h
+[ 625]    0B78: EB 07                                 jmp status_message_state
+[ 626]    0B7A:                                       status_integrity_valid:
+[ 627]    0B7A: BA A3 06                              mov dx, offset status_valid
+[ 628]    0B7D: B4 09                                 mov ah, 09h
+[ 629]    0B7F: CD 21                                 int 21h
+[ 630]        :                                       
+[ 631]    0B81:                                       status_message_state:
+[ 632]    0B81: 80 3E A9 01 01                        cmp text_ready, 1
+[ 633]    0B86: 74 0A                                 je status_ready_state
+[ 634]    0B88: BA 8C 06                              mov dx, offset status_empty
+[ 635]    0B8B: B4 09                                 mov ah, 09h
+[ 636]    0B8D: CD 21                                 int 21h
+[ 637]    0B8F: E9 2E FB                              jmp menu_loop
+[ 638]    0B92:                                       status_ready_state:
+[ 639]    0B92: BA 75 06                              mov dx, offset status_ready
+[ 640]    0B95: B4 09                                 mov ah, 09h
+[ 641]    0B97: CD 21                                 int 21h
+[ 642]    0B99: E9 24 FB                              jmp menu_loop
+[ 643]        :                                       
+[ 644]        :                                       ; ======================== UTILITIES ========================
+[ 645]    0B9C:                                       read_decimal:
+[ 646]    0B9C: BA 35 04                              mov dx, offset dec_buffer
+[ 647]    0B9F: B4 0A                                 mov ah, 0ah
+[ 648]    0BA1: CD 21                                 int 21h
+[ 649]        :                                       
+[ 650]    0BA3: 8A 1E 36 04                           mov bl, dec_buffer[1]
+[ 651]    0BA7: B7 00                                 mov bh, 0
+[ 652]    0BA9: C7 06 3E 04 00 00                     mov number_value, 0
+[ 653]    0BAF: BE 00 00                              mov si, 0
+[ 654]    0BB2:                                       read_dec_loop:
+[ 655]    0BB2: 3B F3                                 cmp si, bx
+[ 656]    0BB4: 73 25                                 jae read_dec_done
+[ 657]    0BB6: 8A 84 37 04                           mov al, dec_buffer[si+2]
+[ 658]    0BBA: 3C 30                                 cmp al, '0'
+[ 659]    0BBC: 72 1D                                 jb read_dec_done
+[ 660]    0BBE: 3C 39                                 cmp al, '9'
+[ 661]    0BC0: 77 19                                 ja read_dec_done
+[ 662]        :                                       
+[ 663]    0BC2: 2C 30                                 sub al, '0'
+[ 664]    0BC4: B4 00                                 mov ah, 0
+[ 665]    0BC6: 8B 0E 3E 04                           mov cx, number_value
+[ 666]    0BCA: BA 0A 00                              mov dx, 10
+[ 667]    0BCD: 50                                    push ax
+[ 668]    0BCE: 8B C1                                 mov ax, cx
+[ 669]    0BD0: F7 E2                                 mul dx
+[ 670]    0BD2: 59                                    pop cx
+[ 671]    0BD3: 03 C1                                 add ax, cx
+[ 672]    0BD5: A3 3E 04                              mov number_value, ax
+[ 673]    0BD8: 46                                    inc si
+[ 674]    0BD9: EB D7                                 jmp read_dec_loop
+[ 675]    0BDB:                                       read_dec_done:
+[ 676]    0BDB: B4 02                                 mov ah, 02h
+[ 677]    0BDD: B2 0D                                 mov dl, 13
+[ 678]    0BDF: CD 21                                 int 21h
+[ 679]    0BE1: B2 0A                                 mov dl, 10
+[ 680]    0BE3: CD 21                                 int 21h
+[ 681]    0BE5: C3                                    ret
+[ 682]        :                                       
+[ 683]    0BE6:                                       print_decimal:
+[ 684]    0BE6: B9 00 00                              mov cx, 0
+[ 685]    0BE9: BB 0A 00                              mov bx, 10
+[ 686]    0BEC:                                       print_push:
+[ 687]    0BEC: BA 00 00                              mov dx, 0
+[ 688]    0BEF: F7 F3                                 div bx
+[ 689]    0BF1: 52                                    push dx
+[ 690]    0BF2: 41                                    inc cx
+[ 691]    0BF3: 3D 00 00                              cmp ax, 0
+[ 692]    0BF6: 75 F4                                 jne print_push
+[ 693]    0BF8:                                       print_pop:
+[ 694]    0BF8: 5A                                    pop dx
+[ 695]    0BF9: 80 C2 30                              add dl, '0'
+[ 696]    0BFC: B4 02                                 mov ah, 02h
+[ 697]    0BFE: CD 21                                 int 21h
+[ 698]    0C00: E2 F6                                 loop print_pop
+[ 699]    0C02: C3                                    ret
+[ 700]        :                                       
+[ 701]    0C03:                                       print_cipher:
+[ 702]    0C03: 83 3E A7 01 00                        cmp text_len, 0
+[ 703]    0C08: 74 16                                 je print_cipher_done
+[ 704]    0C0A: BE 00 00                              mov si, 0
+[ 705]    0C0D:                                       print_cipher_loop:
+[ 706]    0C0D: 3B 36 A7 01                           cmp si, text_len
+[ 707]    0C11: 73 0D                                 jae print_cipher_done
+[ 708]    0C13: 8A 84 55 01                           mov al, msg_enc[si]
+[ 709]    0C17: B4 02                                 mov ah, 02h
+[ 710]    0C19: 8A D0                                 mov dl, al
+[ 711]    0C1B: CD 21                                 int 21h
+[ 712]    0C1D: 46                                    inc si
+[ 713]    0C1E: EB ED                                 jmp print_cipher_loop
+[ 714]    0C20:                                       print_cipher_done:
+[ 715]    0C20: BA B6 06                              mov dx, offset newline
+[ 716]    0C23: B4 09                                 mov ah, 09h
+[ 717]    0C25: CD 21                                 int 21h
+[ 718]    0C27: C3                                    ret
+[ 719]        :                                       
+[ 720]    0C28:                                       print_plain:
+[ 721]    0C28: 83 3E A7 01 00                        cmp text_len, 0
+[ 722]    0C2D: 74 32                                 je print_plain_done
+[ 723]    0C2F: BE 00 00                              mov si, 0
+[ 724]    0C32:                                       print_plain_loop:
+[ 725]    0C32: 3B 36 A7 01                           cmp si, text_len
+[ 726]    0C36: 73 29                                 jae print_plain_done
+[ 727]    0C38: 8A 84 55 01                           mov al, msg_enc[si]
+[ 728]        :                                       
+[ 729]    0C3C: 8B DE                                 mov bx, si
+[ 730]    0C3E: 43                                    inc bx
+[ 731]    0C3F: 3B 1E BD 01                           cmp bx, select_start
+[ 732]    0C43: 72 13                                 jb print_plain_direct
+[ 733]    0C45: 3B 1E BF 01                           cmp bx, select_end
+[ 734]    0C49: 77 0D                                 ja print_plain_direct
+[ 735]        :                                       
+[ 736]        :                                       ; Decrypt only the selected cipher range.
+[ 737]    0C4B: 8A D0                                 mov dl, al
+[ 738]    0C4D: A1 AA 01                              mov ax, key_value
+[ 739]    0C50: 8A C8                                 mov cl, al
+[ 740]    0C52: 32 CB                                 xor cl, bl
+[ 741]    0C54: 32 D1                                 xor dl, cl
+[ 742]    0C56: 8A C2                                 mov al, dl
+[ 743]        :                                       
+[ 744]    0C58:                                       print_plain_direct:
+[ 745]    0C58: B4 02                                 mov ah, 02h
+[ 746]    0C5A: 8A D0                                 mov dl, al
+[ 747]    0C5C: CD 21                                 int 21h
+[ 748]    0C5E: 46                                    inc si
+[ 749]    0C5F: EB D1                                 jmp print_plain_loop
+[ 750]    0C61:                                       print_plain_done:
+[ 751]    0C61: BA B6 06                              mov dx, offset newline
+[ 752]    0C64: B4 09                                 mov ah, 09h
+[ 753]    0C66: CD 21                                 int 21h
+[ 754]    0C68: C3                                    ret
+[ 755]        :                                       
+[ 756]    0C69:                                       calculate_checksum:
+[ 757]    0C69: C7 06 BA 01 00 00                     mov checksum_new, 0
+[ 758]    0C6F: BE 00 00                              mov si, 0
+[ 759]    0C72:                                       checksum_loop:
+[ 760]    0C72: 3B 36 A7 01                           cmp si, text_len
+[ 761]    0C76: 73 14                                 jae checksum_done
+[ 762]    0C78: 8A 84 55 01                           mov al, msg_enc[si]
+[ 763]    0C7C: B4 00                                 mov ah, 0
+[ 764]    0C7E: 01 06 BA 01                           add checksum_new, ax
+[ 765]    0C82: 8B C6                                 mov ax, si
+[ 766]    0C84: 40                                    inc ax
+[ 767]    0C85: 01 06 BA 01                           add checksum_new, ax
+[ 768]    0C89: 46                                    inc si
+[ 769]    0C8A: EB E6                                 jmp checksum_loop
+[ 770]    0C8C:                                       checksum_done:
+[ 771]    0C8C: A1 BA 01                              mov ax, checksum_new
+[ 772]    0C8F: 8B D0                                 mov dx, ax
+[ 773]    0C91: C3                                    ret
+[ 774]        :                                       
+[ 775]    0C92:                                       exit_program:
+[ 776]    0C92: B4 4C                                 mov ah, 4ch
+[ 777]    0C94: CD 21                                 int 21h
+[ 778]        :                                       
+[ 779]        :                                       
+ 
+===================================================================================================
+ 
+
+
+
+
+===================================================================================================

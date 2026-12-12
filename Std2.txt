@@ -1,0 +1,1101 @@
+STD2 - Scheduled Decryption, Limited Access, and Storage
+========================================================
+
+PURPOSE / TASK DESCRIPTION
+Control per-message access using unlock and expiry deadlines, successful-read limits, explicit message selection, and a five-consecutive-wrong-key tamper lock. Convert DOS date/time from INT 21h functions 2Ah and 2Ch into a comparable Gregorian minute timestamp. Store up to 40 messages of 80 bytes each in memory for one session; no file is written.
+
+RESPONSIBILITIES
+- Collect each message's unlock delay, expiry delay, and successful-read limit during creation; store deadlines and counts independently per message.
+- Require explicit selection before reading, and enforce unlock time, expiry, read limit, CRC validity, and key checks.
+- Persist each message's plaintext/ciphertext, key, range, schedule, CRC, read counts, wrong-key count, integrity, and lock state in fixed arrays.
+- After five consecutive wrong keys, tamper with and lock that message; describe recovery through option 4 with the current key (recovery logic also uses Std1/Std3 routines).
+- Explain that session-memory data is lost on exit and that a user controlling the DOS environment can bypass these teaching-demo controls.
+
+ASSEMBLY LOCATIONS IN secure_message.asm
+- encrypt_menu: schedule/read-limit input, timestamp snapshot, and initialization of the per-message record (integrated with Std1 encryption).
+- read_menu, record_wrong_key: access checks, correct-key accounting, fifth-failure tampering, and lock state.
+- select_message_menu, list_messages_menu, clock_menu: select/list records and display the DOS clock.
+- save_current_message, load_current_message: copy between the active workspace and 40 fixed storage slots.
+- get_current_timestamp: Gregorian date/time to minute timestamp; print_current_datetime and print_two_digits: clock display.
+- read_decimal and print_decimal: shared numeric input/output helpers.
+
+PRESENTATION PLAN
+1. Explain why the project uses session memory instead of files and the 40-message, 80-byte capacity.
+2. Create two messages with different schedules/read limits and show their independent state using options 2, 7, and 9.
+3. Show an early denial, a permitted read, and a denial after expiry or read-limit exhaustion.
+4. Demonstrate five consecutive wrong keys causing tamper and lock, then recover with option 4 and the current key.
+5. Explain the timestamp conversion and how it remains ordered across midnight, month-end, year-end, and leap years.
+
+CODE GUIDE
+The excerpts below are copied from secure_message.asm and contain the complete routines assigned to this feature. They are references, not standalone programs. The integrated program remains secure_message.asm; use its STD code-block comments as the edit locations. Do not paste an entire excerpt over the complete program.
+
+SHARED ROUTINE DEPENDENCIES
+- encrypt_menu is shared with Std1: Std2 owns schedule/read-limit input and record initialization; Std1 owns encryption and range selection.
+- calculate_checksum/crc16 are Std3-owned checks called before reads.
+- print_plain is Std1-owned rendering called after successful access checks.
+- select_menu (Std1 range edit) calls record_wrong_key and CRC helpers during current-key recovery.
+
+DATA DECLARATIONS USED BY THESE EXCERPTS (copied from secure_message.asm)
+These declarations are the data dependencies referenced directly by the excerpts.
+----- DATA DECLARATIONS BEGIN -----
+msg_plain db 82 dup (0)
+msg_enc db 82 dup (0)
+stored_plain db 3200 dup (0)
+stored_enc db 3200 dup (0)
+stored_lengths dw 40 dup (0)
+stored_keys dw 40 dup (0)
+stored_unlock_delays dw 40 dup (0)
+stored_expiry_delays dw 40 dup (0)
+stored_unlock_low dw 40 dup (0)
+stored_unlock_high dw 40 dup (0)
+stored_expiry_low dw 40 dup (0)
+stored_expiry_high dw 40 dup (0)
+stored_read_limits dw 40 dup (0)
+stored_read_counts dw 40 dup (0)
+stored_checksums dw 40 dup (0)
+stored_select_starts dw 40 dup (0)
+stored_select_ends dw 40 dup (0)
+stored_wrong_attempts db 40 dup (0)
+stored_locked db 40 dup (0)
+stored_integrity_ok db 40 dup (1)
+text_len dw 0
+text_ready db 0
+message_count dw 0
+active_message dw 0FFFFh
+message_selected db 0
+list_index dw 0
+selected_message dw 0
+key_value dw 29
+wrong_attempts db 0
+locked db 0
+unlock_delay dw 0
+expiry_delay dw 1440
+unlock_input dw 0
+expiry_input dw 0
+key_input dw 0
+read_limit_input dw 0
+new_message_length dw 0
+new_unlock_low dw 0
+new_unlock_high dw 0
+new_expiry_low dw 0
+new_expiry_high dw 0
+unlock_low dw 0
+unlock_high dw 0
+expiry_low dw 0
+expiry_high dw 0
+now_low dw 0
+now_high dw 0
+days_temp dw 0
+year_counter dw 0
+month_temp db 0
+day_temp db 0
+year_temp dw 0
+month_days db 31,28,31,30,31,30,31,31,30,31,30,31
+is_leap db 0
+hour_temp db 0
+minute_temp db 0
+second_temp db 0
+read_limit dw 3
+read_count dw 0
+checksum dw 0
+integrity_ok db 1
+select_start dw 0
+select_end dw 0
+select_input_start dw 0
+select_input_end dw 0
+prompt_msg db 13,10,'Enter message (maximum 80 characters):',13,10,'$'
+prompt_encrypt_scope db 13,10,'Encrypt whole message (1) or only a portion (2)? $'
+prompt_key db 13,10,'Enter 8-bit encryption key (0-255): $'
+prompt_accesskey db 13,10,'Enter key to read message (0-255): $'
+prompt_unlock db 13,10,'Unlock delay from now in minutes (0-1439): $'
+prompt_expiry db 13,10,'Expiry delay from now in minutes (unlock <= expiry <= 1439): $'
+prompt_limit db 13,10,'Maximum successful reads for this message (0-99): $'
+prompt_start db 13,10,'Enter starting character (1-based): $'
+prompt_end db 13,10,'Enter ending character (1-based): $'
+prompt_message_id db 13,10,'Select stored message number', '$'
+msg_number_range db ' (1-$'
+msg_number_end db '): $'
+msg_list_item db 13,10,'Message #$'
+msg_list_length db ' length=$'
+msg_list_reads db ' reads=$'
+msg_active_marker db ' [selected]$'
+msg_new_created db 13,10,'New message stored. Select it with option 2 before reading.$'
+msg_now_active db 13,10,'Message selected and ready to read.$'
+msg_select_required db 13,10,'Select a stored message with option 2 before reading.$'
+msg_no_messages db 13,10,'No messages have been created.$'
+msg_storage_full db 13,10,'Storage is full (maximum 40 messages).$'
+msg_invalid_message_id db 13,10,'Invalid message number.$'
+msg_bad_scope db 13,10,'Choose 1 for whole message or 2 for a portion.$'
+input_buffer db 80,0,80 dup ('$')
+dec_buffer db 6,0,6 dup ('$')
+number_value dw 0
+position dw 0
+err_nomsg db 13,10,'Error: No encrypted message exists.$'
+err_integrity db 13,10,'Result: INTEGRITY FAILED - message was modified.$'
+msg_cipher db 13,10,'Ciphertext (hex bytes): $'
+msg_plainout db 13,10,'Plain text: $'
+msg_notallowed db 13,10,'The message is before unlock time or past expiry.$'
+msg_readcount db 13,10,'Successful reads exhausted.$'
+msg_wrongkey db 13,10,'Wrong key.$'
+msg_locked db 13,10,'Five consecutive wrong keys: ciphertext tampered and message locked.$'
+msg_locked_empty db 13,10,'Five wrong keys: message locked; empty message has no ciphertext to tamper.$'
+msg_recovery_hint db 'Use option 4 with the current key to recover.$'
+msg_lockstate db 13,10,'Access is locked for this session.$'
+msg_badkey db 13,10,'Key must be between 0 and 255.$'
+msg_badselect db 13,10,'Invalid range. Keep start/end between 1 and message length.$'
+msg_badsettings db 13,10,'Invalid settings: delays must be 0-1439 with unlock <= expiry; read limit must be 0-99.$'
+msg_clock db 13,10,'Current DOS date/time: $'
+date_dash db '-$'
+time_colon db ':$'
+newline db 13,10,'$'
+slash db '/$'
+----- DATA DECLARATIONS END -----
+
+ASSIGNED ASSEMBLY CODE (verbatim excerpts)
+
+----- MESSAGE CREATION AND PER-MESSAGE ACCESS SETTINGS | from label encrypt_menu up to (but not including) read_menu -----
+encrypt_menu:
+    mov ax, message_count
+    cmp ax, 40
+    jae encrypt_storage_full
+
+    mov dx, offset prompt_msg
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset input_buffer
+    mov ah, 0ah
+    int 21h
+
+    mov bl, input_buffer[1]
+    mov bh, 0
+    mov new_message_length, bx
+    cmp bx, 0
+    je encrypt_empty_message
+
+    mov dx, offset prompt_encrypt_scope
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 1
+    je encrypt_whole_message
+    cmp number_value, 2
+    jne encrypt_bad_scope
+
+    mov dx, offset prompt_start
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    mov select_input_start, ax
+
+    mov dx, offset prompt_end
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    mov select_input_end, ax
+
+    mov ax, select_input_start
+    cmp ax, 1
+    jb encrypt_bad_range
+    cmp ax, new_message_length
+    ja encrypt_bad_range
+    mov ax, select_input_end
+    cmp ax, 1
+    jb encrypt_bad_range
+    cmp ax, new_message_length
+    ja encrypt_bad_range
+    mov ax, select_input_start
+    cmp ax, select_input_end
+    ja encrypt_bad_range
+    jmp encrypt_scope_done
+
+encrypt_whole_message:
+    mov select_input_start, 1
+    mov ax, new_message_length
+    mov select_input_end, ax
+    jmp encrypt_scope_done
+
+encrypt_empty_message:
+    mov select_input_start, 1
+    mov select_input_end, 0
+
+encrypt_scope_done:
+    mov dx, offset prompt_key
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 255
+    ja encrypt_bad_key
+    mov ax, number_value
+    mov key_input, ax
+
+; >>> STD2 EMBEDDED CODE: capture this message's access settings (see Std2.txt).
+    mov dx, offset prompt_unlock
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    cmp ax, 1439
+    ja encrypt_bad_settings
+    mov unlock_input, ax
+
+    mov dx, offset prompt_expiry
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    cmp ax, 1439
+    ja encrypt_bad_settings
+    mov expiry_input, ax
+    mov ax, unlock_input
+    cmp ax, expiry_input
+    ja encrypt_bad_settings
+
+    mov dx, offset prompt_limit
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    cmp ax, 99
+    ja encrypt_bad_settings
+    mov read_limit_input, ax
+; <<< END STD2 ACCESS-SETTINGS INPUT.
+
+; >>> STD2 EMBEDDED CODE: turn delays into this message's absolute deadlines.
+; Snapshot once after all settings have been entered.
+    call get_current_timestamp
+    mov ax, now_low
+    add ax, unlock_input
+    mov new_unlock_low, ax
+    mov ax, now_high
+    adc ax, 0
+    mov new_unlock_high, ax
+    mov ax, now_low
+    add ax, expiry_input
+    mov new_expiry_low, ax
+    mov ax, now_high
+    adc ax, 0
+    mov new_expiry_high, ax
+; <<< END STD2 DEADLINE CALCULATION.
+
+; Commit only after every input has been validated.
+    call save_current_message
+    mov ax, message_count
+    mov active_message, ax
+    inc message_count
+    mov message_selected, 0
+
+    mov bl, input_buffer[1]
+    mov bh, 0
+    mov text_len, bx
+    mov si, 0
+clear_message:
+    cmp si, 82
+    jae copy_plain
+    mov msg_plain[si], 0
+    mov msg_enc[si], 0
+    inc si
+    jmp clear_message
+
+copy_plain:
+    mov si, 0
+copy_loop:
+    cmp si, text_len
+    jae copy_done
+    mov al, input_buffer[si+2]
+    mov msg_plain[si], al
+    mov msg_enc[si], al
+    inc si
+    jmp copy_loop
+copy_done:
+    mov si, text_len
+    mov msg_plain[si], 0
+    mov msg_enc[si], 0
+    mov ax, key_input
+    mov key_value, ax
+    mov ax, unlock_input
+    mov unlock_delay, ax
+    mov ax, expiry_input
+    mov expiry_delay, ax
+    mov ax, new_unlock_low
+    mov unlock_low, ax
+    mov ax, new_unlock_high
+    mov unlock_high, ax
+    mov ax, new_expiry_low
+    mov expiry_low, ax
+    mov ax, new_expiry_high
+    mov expiry_high, ax
+; >>> STD2 EMBEDDED CODE: initialize per-message access state.
+    mov ax, read_limit_input
+    mov read_limit, ax
+    mov read_count, 0
+; <<< END STD2 ACCESS-STATE INITIALIZATION.
+    mov wrong_attempts, 0
+    mov locked, 0
+    mov ax, select_input_start
+    mov select_start, ax
+    mov ax, select_input_end
+    mov select_end, ax
+    mov integrity_ok, 1
+    mov text_ready, 1
+    call encrypt_selected_range
+    call calculate_checksum
+    mov checksum, ax
+    call save_current_message
+
+    mov dx, offset msg_new_created
+    mov ah, 09h
+    int 21h
+    mov dx, offset msg_cipher
+    mov ah, 09h
+    int 21h
+    call print_cipher
+    jmp menu_loop
+
+encrypt_bad_key:
+    mov dx, offset msg_badkey
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_bad_scope:
+    mov dx, offset msg_bad_scope
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_bad_range:
+    mov dx, offset msg_badselect
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_storage_full:
+    mov dx, offset msg_storage_full
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_bad_settings:
+    mov dx, offset msg_badsettings
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+; Encrypt bytes in [start,end] using key XOR 1-based position.
+encrypt_selected_range:
+    mov ax, select_start
+    cmp ax, 1
+    jb encrypt_range_done
+    mov bx, text_len
+    cmp ax, bx
+    ja encrypt_range_done
+
+    mov ax, select_end
+    cmp ax, 1
+    jb encrypt_range_done
+    mov bx, text_len
+    cmp ax, bx
+    ja encrypt_range_done
+
+    mov ax, select_start
+    mov bx, select_end
+    cmp ax, bx
+    ja encrypt_range_done
+
+    mov position, ax
+encrypt_range_loop:
+    mov ax, position
+    cmp ax, select_end
+    ja encrypt_range_done
+
+    mov si, position
+    dec si
+    mov al, msg_enc[si]
+    mov ah, 0
+    mov bx, position
+    mov cx, key_value
+    xor cx, bx
+    xor al, cl
+    mov msg_enc[si], al
+
+    inc position
+    jmp encrypt_range_loop
+encrypt_range_done:
+    ret
+; <<< END STD1 CODE BLOCK.
+
+; ======================== STD2: SCHEDULED AND LIMITED ACCESS ========================
+; Student 2 code location: message read gate, time-window checks, read limit,
+; and repeated-wrong-key lock.
+; >>> STD2 CODE BLOCK: see Std2.txt, "READ GATE AND WRONG-KEY LOCK".
+----- END MESSAGE CREATION AND PER-MESSAGE ACCESS SETTINGS -----
+
+----- READ GATE AND WRONG-KEY LOCK | from label read_menu up to (but not including) select_message_menu -----
+read_menu:
+    cmp message_count, 0
+    je read_no_message
+    cmp message_selected, 1
+    jne read_select_required
+    cmp text_ready, 1
+    jne read_no_message
+
+    cmp locked, 1
+    je read_locked
+
+    mov ax, read_count
+    cmp ax, read_limit
+    jae read_limit_reached
+
+    call get_current_timestamp
+    mov ax, now_high
+    cmp ax, unlock_high
+    jb read_not_allowed
+    ja read_check_expiry
+    mov ax, now_low
+    cmp ax, unlock_low
+    jb read_not_allowed
+read_check_expiry:
+    mov ax, now_high
+    cmp ax, expiry_high
+    ja read_not_allowed
+    jb read_check_key
+    mov ax, now_low
+    cmp ax, expiry_low
+    ja read_not_allowed
+
+read_check_key:
+    call calculate_checksum
+    cmp dx, checksum
+    jne read_integrity_error
+
+    mov dx, offset prompt_accesskey
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 255
+    ja read_wrong_key
+    mov ax, number_value
+    cmp ax, key_value
+    jne read_wrong_key
+    mov wrong_attempts, 0
+
+    mov dx, offset msg_plainout
+    mov ah, 09h
+    int 21h
+    call print_plain
+
+    inc read_count
+    call save_current_message
+    jmp menu_loop
+
+read_no_message:
+    mov dx, offset err_nomsg
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+read_select_required:
+    mov dx, offset msg_select_required
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+read_limit_reached:
+    mov dx, offset msg_readcount
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+read_locked:
+    mov dx, offset msg_lockstate
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+read_wrong_key:
+    call record_wrong_key
+    jmp menu_loop
+
+record_wrong_key:
+    inc wrong_attempts
+    mov dx, offset msg_wrongkey
+    mov ah, 09h
+    int 21h
+    cmp wrong_attempts, 5
+    jb record_wrong_save
+    mov locked, 1
+    cmp text_len, 0
+    je record_wrong_empty
+    mov integrity_ok, 0
+    mov si, select_start
+    dec si
+    mov al, msg_enc[si]
+    xor al, 1
+    mov msg_enc[si], al
+    mov dx, offset msg_locked
+    mov ah, 09h
+    int 21h
+    mov dx, offset msg_recovery_hint
+    mov ah, 09h
+    int 21h
+    jmp record_wrong_save
+record_wrong_empty:
+    mov dx, offset msg_locked_empty
+    mov ah, 09h
+    int 21h
+record_wrong_save:
+    call save_current_message
+    ret
+
+read_not_allowed:
+    mov dx, offset msg_notallowed
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+read_integrity_error:
+    mov integrity_ok, 0
+    call save_current_message
+    mov dx, offset err_integrity
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+; Selecting a stored message restores its independent message/access record.
+; <<< END STD2 READ-GATE BLOCK.
+; >>> STD2 CODE BLOCK: see Std2.txt, "MESSAGE SELECTION AND LISTING".
+----- END READ GATE AND WRONG-KEY LOCK -----
+
+----- MESSAGE SELECTION, LISTING, AND CLOCK MENU | from label select_message_menu up to (but not including) select_menu -----
+select_message_menu:
+    cmp message_count, 0
+    je select_message_none
+    mov dx, offset prompt_message_id
+    mov ah, 09h
+    int 21h
+    mov ax, 1
+    call print_decimal
+    mov dx, offset msg_number_range
+    mov ah, 09h
+    int 21h
+    mov ax, message_count
+    call print_decimal
+    mov dx, offset msg_number_end
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 1
+    jb select_message_invalid
+    mov ax, number_value
+    cmp ax, message_count
+    ja select_message_invalid
+
+    mov ax, number_value
+    dec ax
+    mov selected_message, ax
+    call save_current_message
+    mov ax, selected_message
+    mov active_message, ax
+    call load_current_message
+    mov message_selected, 1
+    mov dx, offset msg_now_active
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_message_none:
+    mov dx, offset msg_no_messages
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_message_invalid:
+    mov dx, offset msg_invalid_message_id
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+list_messages_menu:
+    cmp message_count, 0
+    je select_message_none
+    call save_current_message
+    mov list_index, 0
+list_messages_loop:
+    mov ax, list_index
+    cmp ax, message_count
+    jae list_messages_done
+    mov dx, offset msg_list_item
+    mov ah, 09h
+    int 21h
+    mov ax, list_index
+    inc ax
+    call print_decimal
+
+    mov dx, offset msg_list_length
+    mov ah, 09h
+    int 21h
+    mov ax, list_index
+    shl ax, 1
+    mov si, ax
+    mov ax, stored_lengths[si]
+    call print_decimal
+
+    mov dx, offset msg_list_reads
+    mov ah, 09h
+    int 21h
+    mov ax, list_index
+    shl ax, 1
+    mov si, ax
+    mov ax, stored_read_counts[si]
+    call print_decimal
+    mov dx, offset slash
+    mov ah, 09h
+    int 21h
+    mov ax, stored_read_limits[si]
+    call print_decimal
+
+    mov ax, list_index
+    cmp ax, active_message
+    jne list_messages_newline
+    cmp message_selected, 1
+    jne list_messages_newline
+    mov dx, offset msg_active_marker
+    mov ah, 09h
+    int 21h
+list_messages_newline:
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    inc list_index
+    jmp list_messages_loop
+list_messages_done:
+    jmp menu_loop
+
+clock_menu:
+    call print_current_datetime
+    jmp menu_loop
+; <<< END STD2 SELECTION/LISTING BLOCK.
+
+; ======================== STD1: SELECTIVE MESSAGE ENCRYPTION ========================
+; Student 1 code location: validate the inclusive range, restore plaintext,
+; then encrypt only the selected bytes. Recovery also calls Student 2 and 3
+; helpers for authentication, lock state, and CRC recalculation.
+; >>> STD1 CODE BLOCK: see Std1.txt, "RANGE SELECTION AND RECOVERY".
+----- END MESSAGE SELECTION, LISTING, AND CLOCK MENU -----
+
+----- PER-MESSAGE STORAGE | from label save_current_message up to (but not including) read_decimal -----
+save_current_message:
+    cmp active_message, 0FFFFh
+    je save_current_done
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov ax, active_message
+    mov bx, 80
+    mul bx
+    mov bx, ax
+    mov si, 0
+    mov cx, 80
+save_message_bytes:
+    mov al, msg_plain[si]
+    mov stored_plain[bx+si], al
+    mov al, msg_enc[si]
+    mov stored_enc[bx+si], al
+    inc si
+    loop save_message_bytes
+
+    mov ax, active_message
+    shl ax, 1
+    mov si, ax
+    mov ax, text_len
+    mov stored_lengths[si], ax
+    mov ax, key_value
+    mov stored_keys[si], ax
+    mov ax, unlock_delay
+    mov stored_unlock_delays[si], ax
+    mov ax, expiry_delay
+    mov stored_expiry_delays[si], ax
+    mov ax, unlock_low
+    mov stored_unlock_low[si], ax
+    mov ax, unlock_high
+    mov stored_unlock_high[si], ax
+    mov ax, expiry_low
+    mov stored_expiry_low[si], ax
+    mov ax, expiry_high
+    mov stored_expiry_high[si], ax
+    mov ax, read_limit
+    mov stored_read_limits[si], ax
+    mov ax, read_count
+    mov stored_read_counts[si], ax
+    mov ax, checksum
+    mov stored_checksums[si], ax
+    mov ax, select_start
+    mov stored_select_starts[si], ax
+    mov ax, select_end
+    mov stored_select_ends[si], ax
+
+    mov si, active_message
+    mov al, wrong_attempts
+    mov stored_wrong_attempts[si], al
+    mov al, locked
+    mov stored_locked[si], al
+    mov al, integrity_ok
+    mov stored_integrity_ok[si], al
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+save_current_done:
+    ret
+
+; Restore a selected message and all of its per-message access metadata.
+load_current_message:
+    push ax
+    push bx
+    push cx
+    push dx
+    push si
+    push di
+    mov ax, active_message
+    mov bx, 80
+    mul bx
+    mov bx, ax
+    mov si, 0
+    mov cx, 80
+load_message_bytes:
+    mov al, stored_plain[bx+si]
+    mov msg_plain[si], al
+    mov al, stored_enc[bx+si]
+    mov msg_enc[si], al
+    inc si
+    loop load_message_bytes
+
+    mov ax, active_message
+    shl ax, 1
+    mov si, ax
+    mov ax, stored_lengths[si]
+    mov text_len, ax
+    mov ax, stored_keys[si]
+    mov key_value, ax
+    mov ax, stored_unlock_delays[si]
+    mov unlock_delay, ax
+    mov ax, stored_expiry_delays[si]
+    mov expiry_delay, ax
+    mov ax, stored_unlock_low[si]
+    mov unlock_low, ax
+    mov ax, stored_unlock_high[si]
+    mov unlock_high, ax
+    mov ax, stored_expiry_low[si]
+    mov expiry_low, ax
+    mov ax, stored_expiry_high[si]
+    mov expiry_high, ax
+    mov ax, stored_read_limits[si]
+    mov read_limit, ax
+    mov ax, stored_read_counts[si]
+    mov read_count, ax
+    mov ax, stored_checksums[si]
+    mov checksum, ax
+    mov ax, stored_select_starts[si]
+    mov select_start, ax
+    mov ax, stored_select_ends[si]
+    mov select_end, ax
+
+    mov si, active_message
+    mov al, stored_wrong_attempts[si]
+    mov wrong_attempts, al
+    mov al, stored_locked[si]
+    mov locked, al
+    mov al, stored_integrity_ok[si]
+    mov integrity_ok, al
+    mov ax, text_len
+    mov si, ax
+    mov msg_plain[si], 0
+    mov msg_enc[si], 0
+    mov text_ready, 1
+    pop di
+    pop si
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+; <<< END STD2 STORAGE BLOCK.
+
+; ======================== UTILITIES ========================
+; Shared input/number helpers used by all three students' feature blocks.
+----- END PER-MESSAGE STORAGE -----
+
+----- SHARED NUMERIC INPUT/OUTPUT | from label read_decimal up to (but not including) print_cipher -----
+read_decimal:
+    mov dx, offset dec_buffer
+    mov ah, 0ah
+    int 21h
+
+    mov bl, dec_buffer[1]
+    mov bh, 0
+    mov number_value, 0
+    mov si, 0
+read_dec_loop:
+    cmp si, bx
+    jae read_dec_done
+    mov al, dec_buffer[si+2]
+    cmp al, '0'
+    jb read_dec_invalid
+    cmp al, '9'
+    ja read_dec_invalid
+
+    sub al, '0'
+    mov ah, 0
+    mov cx, number_value
+    cmp cx, 6553
+    ja read_dec_invalid
+    jb read_dec_accumulate
+    cmp al, 5
+    ja read_dec_invalid
+read_dec_accumulate:
+    mov dx, 10
+    push ax
+    mov ax, cx
+    mul dx
+    pop cx
+    add ax, cx
+    mov number_value, ax
+    inc si
+    jmp read_dec_loop
+read_dec_invalid:
+    mov number_value, 0FFFFh
+read_dec_done:
+    mov ah, 02h
+    mov dl, 13
+    int 21h
+    mov dl, 10
+    int 21h
+    ret
+
+print_decimal:
+    mov cx, 0
+    mov bx, 10
+print_push:
+    mov dx, 0
+    div bx
+    push dx
+    inc cx
+    cmp ax, 0
+    jne print_push
+print_pop:
+    pop dx
+    add dl, '0'
+    mov ah, 02h
+    int 21h
+    loop print_pop
+    ret
+
+; >>> STD1 CODE BLOCK: see Std1.txt, "HEX CIPHERTEXT OUTPUT".
+----- END SHARED NUMERIC INPUT/OUTPUT -----
+
+----- DOS DATE/TIME CONVERSION AND DISPLAY | from label get_current_timestamp up to (but not including) exit_program -----
+get_current_timestamp:
+    push bx
+    push cx
+    push si
+    push di
+timestamp_retry:
+    mov ah, 2Ah
+    int 21h
+    mov month_temp, dh
+    mov day_temp, dl
+    mov year_temp, cx
+
+    mov ax, year_temp
+    sub ax, 1980
+    mov bx, 365
+    mul bx
+    mov days_temp, ax
+    mov year_counter, 1980
+timestamp_year_loop:
+    mov ax, year_counter
+    cmp ax, year_temp
+    jae timestamp_years_done
+    mov bx, 4
+    xor dx, dx
+    div bx
+    cmp dx, 0
+    jne timestamp_next_year
+    mov ax, year_counter
+    mov bx, 100
+    xor dx, dx
+    div bx
+    cmp dx, 0
+    jne timestamp_leap_day
+    mov ax, year_counter
+    mov bx, 400
+    xor dx, dx
+    div bx
+    cmp dx, 0
+    jne timestamp_next_year
+timestamp_leap_day:
+    inc days_temp
+timestamp_next_year:
+    inc year_counter
+    jmp timestamp_year_loop
+
+timestamp_years_done:
+    mov is_leap, 0
+    mov ax, year_temp
+    mov bx, 4
+    xor dx, dx
+    div bx
+    cmp dx, 0
+    jne timestamp_months
+    mov is_leap, 1
+    mov ax, year_temp
+    mov bx, 100
+    xor dx, dx
+    div bx
+    cmp dx, 0
+    jne timestamp_months
+    mov ax, year_temp
+    mov bx, 400
+    xor dx, dx
+    div bx
+    cmp dx, 0
+    je timestamp_months
+    mov is_leap, 0
+
+timestamp_months:
+    xor cx, cx
+    mov cl, month_temp
+    dec cx
+    mov si, 0
+    cmp cx, 0
+    je timestamp_months_done
+timestamp_month_loop:
+    mov al, month_days[si]
+    cmp si, 1
+    jne timestamp_add_month_days
+    cmp is_leap, 1
+    jne timestamp_add_month_days
+    inc al
+timestamp_add_month_days:
+    xor ah, ah
+    add days_temp, ax
+    inc si
+    loop timestamp_month_loop
+timestamp_months_done:
+    xor ax, ax
+    mov al, day_temp
+    dec ax
+    add days_temp, ax
+
+    mov ax, days_temp
+    mov bx, 1440
+    mul bx
+    mov now_low, ax
+    mov now_high, dx
+
+    mov ah, 2Ch
+    int 21h
+    mov hour_temp, ch
+    mov minute_temp, cl
+    xor ax, ax
+    mov al, hour_temp
+    mov bx, 60
+    mul bx
+    mov di, ax
+    xor ax, ax
+    mov al, minute_temp
+    add di, ax
+    add now_low, di
+    adc now_high, 0
+
+    mov ah, 2Ah
+    int 21h
+    cmp cx, year_temp
+    jne timestamp_retry
+    cmp dh, month_temp
+    jne timestamp_retry
+    cmp dl, day_temp
+    jne timestamp_retry
+    pop di
+    pop si
+    pop cx
+    pop bx
+    ret
+
+print_current_datetime:
+    mov dx, offset msg_clock
+    mov ah, 09h
+    int 21h
+    mov ah, 2Ah
+    int 21h
+    mov year_temp, cx
+    mov month_temp, dh
+    mov day_temp, dl
+    mov ax, year_temp
+    call print_decimal
+    mov dx, offset date_dash
+    mov ah, 09h
+    int 21h
+    xor ax, ax
+    mov al, month_temp
+    call print_two_digits
+    mov dx, offset date_dash
+    mov ah, 09h
+    int 21h
+    xor ax, ax
+    mov al, day_temp
+    call print_two_digits
+    mov dl, ' '
+    mov ah, 02h
+    int 21h
+
+    mov ah, 2Ch
+    int 21h
+    mov hour_temp, ch
+    mov minute_temp, cl
+    mov second_temp, dh
+    xor ax, ax
+    mov al, hour_temp
+    call print_two_digits
+    mov dx, offset time_colon
+    mov ah, 09h
+    int 21h
+    xor ax, ax
+    mov al, minute_temp
+    call print_two_digits
+    mov dx, offset time_colon
+    mov ah, 09h
+    int 21h
+    xor ax, ax
+    mov al, second_temp
+    call print_two_digits
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    ret
+
+print_two_digits:
+    cmp ax, 10
+    jae print_two_digits_value
+    push ax
+    mov dl, '0'
+    mov ah, 02h
+    int 21h
+    pop ax
+print_two_digits_value:
+    call print_decimal
+    ret
+; <<< END STD2 DATE/TIME BLOCK.
+
+----- END DOS DATE/TIME CONVERSION AND DISPLAY -----
+
+INTEGRATION NOTE
+The project is a single EMU8086/DOS assembly program. Feature routines call shared code and use shared state; keep edits in the marked locations in secure_message.asm and recompile the full source there.

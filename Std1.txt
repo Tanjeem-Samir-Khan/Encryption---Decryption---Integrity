@@ -1,0 +1,908 @@
+STD1 - Dynamic Encryption, Selective Encryption, and Visualization
+==================================================================
+
+PURPOSE / TASK DESCRIPTION
+Implement the reversible, position-dependent byte transform with an 8-bit key (0-255). At message creation, let the user encrypt the whole message or an inclusive 1-based range; characters outside the range remain plaintext. Print ciphertext as hexadecimal bytes so encrypted data cannot terminate DOS $-terminated output. Also own the colored status table and BIOS INT 10h highlighting of the encrypted range during reading.
+
+RESPONSIBILITIES
+- Maintain the transform cipher[i] = plaintext[i] XOR key XOR (i AND FFh), where i is the 1-based character position.
+- Capture the whole-message or range choice at creation and support changing the encrypted range later with option 4.
+- Display ciphertext in two-digit hex bytes and display the selected encrypted range with color highlighting.
+- Present the colored message-status table and coordinate with Std2/Std3 where selection, storage, and CRC helpers are shared.
+- Explain that unselected characters stay plaintext and that this demonstration cipher is not suitable for real security.
+
+ASSEMBLY LOCATIONS IN secure_message.asm
+- encrypt_menu through encrypt_selected_range: message input, scope selection, key, initial range, and byte transform.
+- select_menu: validate a new inclusive range, restore from retained plaintext, re-encrypt, and handle recovery integration.
+- status_menu: colored message-status table.
+- print_cipher and print_plain: hex ciphertext and highlighted plaintext rendering.
+- print_color_char and print_colored_string: BIOS INT 10h color helpers.
+- print_hex_byte: shared hex formatter used by ciphertext display and Std3 CRC output.
+
+PRESENTATION PLAN
+1. Explain the 8-bit key and position-dependent XOR formula.
+2. Create a whole-message encrypted example and show its ciphertext in hex.
+3. Create a partial-range example; show that only the chosen range is encrypted and highlighted when read.
+4. Use option 4 to change a range, then option 9 to demonstrate the colored status table.
+5. Explain how the creation flow also captures Std2 access settings and uses shared storage/CRC routines.
+
+CODE GUIDE
+The excerpts below are copied from secure_message.asm and contain the complete routines assigned to this feature. They are references, not standalone programs. The integrated program remains secure_message.asm; use its STD code-block comments as the edit locations. Do not paste an entire excerpt over the complete program.
+
+SHARED ROUTINE DEPENDENCIES
+- read_decimal and print_decimal are shared input/output helpers (implemented in the utility section).
+- save_current_message/load_current_message are Std2-owned storage helpers.
+- calculate_checksum/crc16 are Std3-owned integrity helpers used by message creation and range changes.
+- record_wrong_key is in Std2 code and is called during recovery-related validation.
+
+DATA DECLARATIONS USED BY THESE EXCERPTS (copied from secure_message.asm)
+These declarations are the data dependencies referenced directly by the excerpts.
+----- DATA DECLARATIONS BEGIN -----
+msg_plain db 82 dup (0)
+msg_enc db 82 dup (0)
+text_len dw 0
+text_ready db 0
+message_count dw 0
+active_message dw 0FFFFh
+message_selected db 0
+key_value dw 29
+wrong_attempts db 0
+locked db 0
+unlock_delay dw 0
+expiry_delay dw 1440
+unlock_input dw 0
+expiry_input dw 0
+key_input dw 0
+read_limit_input dw 0
+new_message_length dw 0
+new_unlock_low dw 0
+new_unlock_high dw 0
+new_expiry_low dw 0
+new_expiry_high dw 0
+unlock_low dw 0
+unlock_high dw 0
+expiry_low dw 0
+expiry_high dw 0
+now_low dw 0
+now_high dw 0
+read_limit dw 3
+read_count dw 0
+checksum dw 0
+integrity_ok db 1
+recovering db 0
+select_start dw 0
+select_end dw 0
+select_input_start dw 0
+select_input_end dw 0
+hex_digits db '0123456789ABCDEF'
+prompt_msg db 13,10,'Enter message (maximum 80 characters):',13,10,'$'
+prompt_encrypt_scope db 13,10,'Encrypt whole message (1) or only a portion (2)? $'
+prompt_key db 13,10,'Enter 8-bit encryption key (0-255): $'
+prompt_unlock db 13,10,'Unlock delay from now in minutes (0-1439): $'
+prompt_expiry db 13,10,'Expiry delay from now in minutes (unlock <= expiry <= 1439): $'
+prompt_limit db 13,10,'Maximum successful reads for this message (0-99): $'
+prompt_start db 13,10,'Enter starting character (1-based): $'
+prompt_end db 13,10,'Enter ending character (1-based): $'
+prompt_currentkey db 13,10,'Enter current key for this message (0-255): $'
+msg_new_created db 13,10,'New message stored. Select it with option 2 before reading.$'
+msg_select_for_feature db 13,10,'Select a stored message with option 2 before using this feature.$'
+msg_recovery_wrong db 13,10,'Current key is incorrect; message was not recovered.$'
+msg_recovered db 13,10,'Message recovered with current key; CRC recalculated and lock cleared.$'
+msg_storage_full db 13,10,'Storage is full (maximum 40 messages).$'
+msg_bad_scope db 13,10,'Choose 1 for whole message or 2 for a portion.$'
+input_buffer db 80,0,80 dup ('$')
+number_value dw 0
+position dw 0
+err_nomsg db 13,10,'Error: No encrypted message exists.$'
+ok_select db 13,10,'Encrypted portion selected.$'
+msg_cipher db 13,10,'Ciphertext (hex bytes): $'
+msg_badkey db 13,10,'Key must be between 0 and 255.$'
+msg_badselect db 13,10,'Invalid range. Keep start/end between 1 and message length.$'
+msg_badsettings db 13,10,'Invalid settings: delays must be 0-1439 with unlock <= expiry; read limit must be 0-99.$'
+status_title db '--- MESSAGE STATUS TABLE ---$'
+status_storage db 'Storage: session memory; up to 40 messages, 80 bytes each; lost on exit',13,10,'$'
+status_key db 'Key size: 8 bits (value hidden)$'
+status_total db 'Stored messages: $'
+status_active db 'Selected message number: $'
+status_no_active db 'NONE$'
+status_not_selected db 'NOT SELECTED$'
+status_delay_unlock db 'Unlock delay (minutes): $'
+status_delay_expiry db 'Expiry delay (minutes): $'
+status_limit db 'Read limit: $'
+status_reads db 'Successful reads: $'
+status_len db 'Message length: $'
+status_select db 'Encrypted range (1-based): $'
+status_lock db 'Access lock: $'
+status_unlocked db 'UNLOCKED$'
+status_locked db 'LOCKED$'
+status_integrity db 'CRC-16 state: $'
+status_valid db 'VALID$'
+status_invalid db 'MODIFIED$'
+status_message db 'Message state: $'
+status_ready db 'READY$'
+status_empty db 'EMPTY$'
+newline db 13,10,'$'
+comma db ', $'
+----- DATA DECLARATIONS END -----
+
+ASSIGNED ASSEMBLY CODE (verbatim excerpts)
+
+----- MESSAGE CREATION AND ENCRYPTION | from label encrypt_menu up to (but not including) read_menu -----
+encrypt_menu:
+    mov ax, message_count
+    cmp ax, 40
+    jae encrypt_storage_full
+
+    mov dx, offset prompt_msg
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset input_buffer
+    mov ah, 0ah
+    int 21h
+
+    mov bl, input_buffer[1]
+    mov bh, 0
+    mov new_message_length, bx
+    cmp bx, 0
+    je encrypt_empty_message
+
+    mov dx, offset prompt_encrypt_scope
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 1
+    je encrypt_whole_message
+    cmp number_value, 2
+    jne encrypt_bad_scope
+
+    mov dx, offset prompt_start
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    mov select_input_start, ax
+
+    mov dx, offset prompt_end
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    mov select_input_end, ax
+
+    mov ax, select_input_start
+    cmp ax, 1
+    jb encrypt_bad_range
+    cmp ax, new_message_length
+    ja encrypt_bad_range
+    mov ax, select_input_end
+    cmp ax, 1
+    jb encrypt_bad_range
+    cmp ax, new_message_length
+    ja encrypt_bad_range
+    mov ax, select_input_start
+    cmp ax, select_input_end
+    ja encrypt_bad_range
+    jmp encrypt_scope_done
+
+encrypt_whole_message:
+    mov select_input_start, 1
+    mov ax, new_message_length
+    mov select_input_end, ax
+    jmp encrypt_scope_done
+
+encrypt_empty_message:
+    mov select_input_start, 1
+    mov select_input_end, 0
+
+encrypt_scope_done:
+    mov dx, offset prompt_key
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 255
+    ja encrypt_bad_key
+    mov ax, number_value
+    mov key_input, ax
+
+; >>> STD2 EMBEDDED CODE: capture this message's access settings (see Std2.txt).
+    mov dx, offset prompt_unlock
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    cmp ax, 1439
+    ja encrypt_bad_settings
+    mov unlock_input, ax
+
+    mov dx, offset prompt_expiry
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    cmp ax, 1439
+    ja encrypt_bad_settings
+    mov expiry_input, ax
+    mov ax, unlock_input
+    cmp ax, expiry_input
+    ja encrypt_bad_settings
+
+    mov dx, offset prompt_limit
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    cmp ax, 99
+    ja encrypt_bad_settings
+    mov read_limit_input, ax
+; <<< END STD2 ACCESS-SETTINGS INPUT.
+
+; >>> STD2 EMBEDDED CODE: turn delays into this message's absolute deadlines.
+; Snapshot once after all settings have been entered.
+    call get_current_timestamp
+    mov ax, now_low
+    add ax, unlock_input
+    mov new_unlock_low, ax
+    mov ax, now_high
+    adc ax, 0
+    mov new_unlock_high, ax
+    mov ax, now_low
+    add ax, expiry_input
+    mov new_expiry_low, ax
+    mov ax, now_high
+    adc ax, 0
+    mov new_expiry_high, ax
+; <<< END STD2 DEADLINE CALCULATION.
+
+; Commit only after every input has been validated.
+    call save_current_message
+    mov ax, message_count
+    mov active_message, ax
+    inc message_count
+    mov message_selected, 0
+
+    mov bl, input_buffer[1]
+    mov bh, 0
+    mov text_len, bx
+    mov si, 0
+clear_message:
+    cmp si, 82
+    jae copy_plain
+    mov msg_plain[si], 0
+    mov msg_enc[si], 0
+    inc si
+    jmp clear_message
+
+copy_plain:
+    mov si, 0
+copy_loop:
+    cmp si, text_len
+    jae copy_done
+    mov al, input_buffer[si+2]
+    mov msg_plain[si], al
+    mov msg_enc[si], al
+    inc si
+    jmp copy_loop
+copy_done:
+    mov si, text_len
+    mov msg_plain[si], 0
+    mov msg_enc[si], 0
+    mov ax, key_input
+    mov key_value, ax
+    mov ax, unlock_input
+    mov unlock_delay, ax
+    mov ax, expiry_input
+    mov expiry_delay, ax
+    mov ax, new_unlock_low
+    mov unlock_low, ax
+    mov ax, new_unlock_high
+    mov unlock_high, ax
+    mov ax, new_expiry_low
+    mov expiry_low, ax
+    mov ax, new_expiry_high
+    mov expiry_high, ax
+; >>> STD2 EMBEDDED CODE: initialize per-message access state.
+    mov ax, read_limit_input
+    mov read_limit, ax
+    mov read_count, 0
+; <<< END STD2 ACCESS-STATE INITIALIZATION.
+    mov wrong_attempts, 0
+    mov locked, 0
+    mov ax, select_input_start
+    mov select_start, ax
+    mov ax, select_input_end
+    mov select_end, ax
+    mov integrity_ok, 1
+    mov text_ready, 1
+    call encrypt_selected_range
+    call calculate_checksum
+    mov checksum, ax
+    call save_current_message
+
+    mov dx, offset msg_new_created
+    mov ah, 09h
+    int 21h
+    mov dx, offset msg_cipher
+    mov ah, 09h
+    int 21h
+    call print_cipher
+    jmp menu_loop
+
+encrypt_bad_key:
+    mov dx, offset msg_badkey
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_bad_scope:
+    mov dx, offset msg_bad_scope
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_bad_range:
+    mov dx, offset msg_badselect
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_storage_full:
+    mov dx, offset msg_storage_full
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+encrypt_bad_settings:
+    mov dx, offset msg_badsettings
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+; Encrypt bytes in [start,end] using key XOR 1-based position.
+encrypt_selected_range:
+    mov ax, select_start
+    cmp ax, 1
+    jb encrypt_range_done
+    mov bx, text_len
+    cmp ax, bx
+    ja encrypt_range_done
+
+    mov ax, select_end
+    cmp ax, 1
+    jb encrypt_range_done
+    mov bx, text_len
+    cmp ax, bx
+    ja encrypt_range_done
+
+    mov ax, select_start
+    mov bx, select_end
+    cmp ax, bx
+    ja encrypt_range_done
+
+    mov position, ax
+encrypt_range_loop:
+    mov ax, position
+    cmp ax, select_end
+    ja encrypt_range_done
+
+    mov si, position
+    dec si
+    mov al, msg_enc[si]
+    mov ah, 0
+    mov bx, position
+    mov cx, key_value
+    xor cx, bx
+    xor al, cl
+    mov msg_enc[si], al
+
+    inc position
+    jmp encrypt_range_loop
+encrypt_range_done:
+    ret
+; <<< END STD1 CODE BLOCK.
+
+; ======================== STD2: SCHEDULED AND LIMITED ACCESS ========================
+; Student 2 code location: message read gate, time-window checks, read limit,
+; and repeated-wrong-key lock.
+; >>> STD2 CODE BLOCK: see Std2.txt, "READ GATE AND WRONG-KEY LOCK".
+----- END MESSAGE CREATION AND ENCRYPTION -----
+
+----- RANGE SELECTION AND RECOVERY INTEGRATION | from label select_menu up to (but not including) integrity_menu -----
+select_menu:
+    cmp text_ready, 1
+    jne select_no_message
+    cmp message_selected, 1
+    jne select_message_required
+
+    mov recovering, 0
+    cmp locked, 1
+    je select_recovery_auth
+    cmp integrity_ok, 1
+    jne select_recovery_auth
+    call calculate_checksum
+    cmp dx, checksum
+    jne select_detected_corruption
+    jmp select_range_prompt
+select_detected_corruption:
+    mov integrity_ok, 0
+    call save_current_message
+
+select_recovery_auth:
+    mov recovering, 1
+    mov dx, offset prompt_currentkey
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 255
+    ja select_recovery_wrong
+    mov ax, number_value
+    cmp ax, key_value
+    jne select_recovery_wrong
+    cmp text_len, 0
+    je select_recover_empty
+    jmp select_range_prompt
+
+select_range_prompt:
+    mov dx, offset prompt_start
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    mov select_input_start, ax
+
+    mov dx, offset prompt_end
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    mov ax, number_value
+    mov select_input_end, ax
+
+    mov ax, select_input_start
+    cmp ax, 1
+    jb select_invalid
+    mov bx, text_len
+    cmp ax, bx
+    ja select_invalid
+
+    mov ax, select_input_end
+    cmp ax, 1
+    jb select_invalid
+    mov bx, text_len
+    cmp ax, bx
+    ja select_invalid
+
+    mov ax, select_input_start
+    cmp ax, select_input_end
+    ja select_invalid
+
+    mov ax, select_input_start
+    mov select_start, ax
+    mov ax, select_input_end
+    mov select_end, ax
+    mov si, 0
+restore_loop:
+    cmp si, text_len
+    jae restore_done
+    mov al, msg_plain[si]
+    mov msg_enc[si], al
+    inc si
+    jmp restore_loop
+restore_done:
+    call encrypt_selected_range
+    call calculate_checksum
+    mov checksum, ax
+    mov integrity_ok, 1
+    cmp recovering, 1
+    jne select_save
+    mov locked, 0
+    mov wrong_attempts, 0
+    mov recovering, 0
+    mov dx, offset msg_recovered
+    mov ah, 09h
+    int 21h
+select_save:
+    call save_current_message
+
+    mov dx, offset ok_select
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_recover_empty:
+    mov locked, 0
+    mov wrong_attempts, 0
+    mov integrity_ok, 1
+    call calculate_checksum
+    mov checksum, ax
+    mov recovering, 0
+    call save_current_message
+    mov dx, offset msg_recovered
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_recovery_wrong:
+    cmp locked, 1
+    je select_recovery_locked_wrong
+    call record_wrong_key
+    jmp menu_loop
+select_recovery_locked_wrong:
+    mov dx, offset msg_recovery_wrong
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_no_message:
+    mov dx, offset err_nomsg
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_message_required:
+    mov dx, offset msg_select_for_feature
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+select_invalid:
+    mov dx, offset msg_badselect
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+; <<< END STD1 RANGE-SELECTION BLOCK.
+
+; ======================== STD3: INTEGRITY VERIFICATION ========================
+; Student 3 code location: CRC self-test, message verification, and tamper demo.
+; >>> STD3 CODE BLOCK: see Std3.txt, "INTEGRITY TEST AND KEY ROTATION".
+----- END RANGE SELECTION AND RECOVERY INTEGRATION -----
+
+----- COLORED MESSAGE-STATUS TABLE | from label status_menu up to (but not including) save_current_message -----
+status_menu:
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    mov dx, offset status_title
+    mov bl, 0Bh
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_storage
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_total
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, message_count
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_active
+    mov bl, 0Bh
+    call print_colored_string
+    cmp message_selected, 1
+    jne status_no_active_row
+    cmp active_message, 0FFFFh
+    je status_no_active_row
+    mov ax, active_message
+    inc ax
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    jmp status_active_done
+status_no_active_row:
+    mov dx, offset status_no_active
+    mov bl, 08h
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    jmp status_message_row
+status_active_done:
+
+    mov dx, offset status_key
+    mov bl, 0Eh
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_delay_unlock
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, unlock_delay
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_delay_expiry
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, expiry_delay
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_limit
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, read_limit
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_reads
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, read_count
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_len
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, text_len
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_select
+    mov bl, 0Bh
+    call print_colored_string
+    mov ax, select_start
+    call print_decimal
+    mov dx, offset comma
+    mov ah, 09h
+    int 21h
+    mov ax, select_end
+    call print_decimal
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+    mov dx, offset status_lock
+    mov bl, 0Bh
+    call print_colored_string
+    cmp locked, 1
+    je status_is_locked
+    mov dx, offset status_unlocked
+    mov bl, 0Ah
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    jmp status_integrity_row
+status_is_locked:
+    mov dx, offset status_locked
+    mov bl, 0Ch
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+status_integrity_row:
+    mov dx, offset status_integrity
+    mov bl, 0Bh
+    call print_colored_string
+    cmp integrity_ok, 1
+    je status_integrity_valid
+    mov dx, offset status_invalid
+    mov bl, 0Ch
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    jmp status_message_row
+status_integrity_valid:
+    mov dx, offset status_valid
+    mov bl, 0Ah
+    call print_colored_string
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+
+status_message_row:
+    mov dx, offset status_message
+    mov bl, 0Bh
+    call print_colored_string
+    cmp message_selected, 1
+    jne status_not_selected_row
+    cmp text_ready, 1
+    jne status_is_empty
+    mov dx, offset status_ready
+    mov bl, 0Ah
+    call print_colored_string
+    jmp status_message_done
+status_is_empty:
+    mov dx, offset status_empty
+    mov bl, 08h
+    call print_colored_string
+    jmp status_message_done
+status_not_selected_row:
+    mov dx, offset status_not_selected
+    mov bl, 08h
+    call print_colored_string
+status_message_done:
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+; <<< END STD1 STATUS-TABLE BLOCK.
+
+; ======================== MULTI-MESSAGE STORAGE ========================
+; >>> STD2 CODE BLOCK: see Std2.txt, "PER-MESSAGE STORAGE".
+; Save the active workspace into its fixed 80-byte in-memory slot.
+----- END COLORED MESSAGE-STATUS TABLE -----
+
+----- HEX CIPHERTEXT AND DECRYPTED DISPLAY | from label print_cipher up to (but not including) calculate_checksum -----
+print_cipher:
+    cmp text_len, 0
+    je print_cipher_done
+    mov si, 0
+print_cipher_loop:
+    cmp si, text_len
+    jae print_cipher_done
+    mov al, msg_enc[si]
+    call print_hex_byte
+    mov dl, ' '
+    mov ah, 02h
+    int 21h
+    inc si
+    jmp print_cipher_loop
+print_cipher_done:
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    ret
+; <<< END STD1 HEX-OUTPUT BLOCK.
+
+; >>> STD1 CODE BLOCK: see Std1.txt, "DECRYPTED DISPLAY AND HIGHLIGHT".
+print_plain:
+    cmp text_len, 0
+    je print_plain_done
+    mov si, 0
+print_plain_loop:
+    cmp si, text_len
+    jae print_plain_done
+    mov al, msg_enc[si]
+
+    mov bx, si
+    inc bx
+    cmp bx, select_start
+    jb print_plain_direct
+    cmp bx, select_end
+    ja print_plain_direct
+
+; Student 1 display code location: decrypt and highlight the selected range.
+; Decrypt only the selected cipher range.
+    mov dl, al
+    mov ax, key_value
+    mov cl, al
+    xor cl, bl
+    xor dl, cl
+    mov al, dl
+
+print_plain_direct:
+    cmp bx, select_start
+    jb print_plain_unhighlighted
+    cmp bx, select_end
+    ja print_plain_unhighlighted
+    mov bl, 0Eh
+    call print_color_char
+    jmp print_plain_advance
+print_plain_unhighlighted:
+    mov ah, 02h
+    mov dl, al
+    int 21h
+print_plain_advance:
+    inc si
+    jmp print_plain_loop
+print_plain_done:
+    mov dx, offset newline
+    mov ah, 09h
+    int 21h
+    ret
+; <<< END STD1 DISPLAY BLOCK.
+
+; >>> STD3 SUPPORT CODE: checksum wrapper, CRC-16, reference test, hex output.
+----- END HEX CIPHERTEXT AND DECRYPTED DISPLAY -----
+
+----- SHARED HEX FORMATTER | from label print_hex_byte up to (but not including) print_color_char -----
+print_hex_byte:
+    push ax
+    push bx
+    push si
+    mov bl, al
+    mov cl, 4
+    shr al, cl
+    and al, 0Fh
+    xor ah, ah
+    mov si, ax
+    mov dl, hex_digits[si]
+    mov ah, 02h
+    int 21h
+    mov al, bl
+    and al, 0Fh
+    xor ah, ah
+    mov si, ax
+    mov dl, hex_digits[si]
+    mov ah, 02h
+    int 21h
+    pop si
+    pop bx
+    pop ax
+    ret
+; <<< END STD3 CRC SUPPORT BLOCK.
+
+; Student 1 display helper: write highlighted characters with BIOS INT 10h.
+; Input AL character and BL text attribute. Advance cursor after INT 10h/09h.
+; >>> STD1 CODE BLOCK: see Std1.txt, "BIOS COLOR HELPERS".
+----- END SHARED HEX FORMATTER -----
+
+----- BIOS COLOR HELPERS | from label print_color_char up to (but not including) get_current_timestamp -----
+print_color_char:
+    push bx
+    push cx
+    push dx
+    mov bh, 0
+    mov cx, 1
+    mov ah, 09h
+    int 10h
+    mov bh, 0
+    mov ah, 03h
+    int 10h
+    inc dl
+    cmp dl, 80
+    jb print_color_set_cursor
+    mov dl, 0
+    inc dh
+print_color_set_cursor:
+    mov bh, 0
+    mov ah, 02h
+    int 10h
+    pop dx
+    pop cx
+    pop bx
+    ret
+
+; Input DS:DX points to a '$'-terminated string, BL is its color attribute.
+print_colored_string:
+    push ax
+    push bx
+    push dx
+    push si
+    mov si, dx
+print_colored_loop:
+    mov al, [si]
+    cmp al, '$'
+    je print_colored_done
+    call print_color_char
+    inc si
+    jmp print_colored_loop
+print_colored_done:
+    pop si
+    pop dx
+    pop bx
+    pop ax
+    ret
+; <<< END STD1 BIOS-COLOR BLOCK.
+
+; Student 2 time helper: convert DOS date/time to a comparable timestamp.
+; Convert Gregorian date/time to minutes since 1980-01-01. Minute precision
+; matches the schedule input. Retry if the date changes while sampling time.
+; >>> STD2 CODE BLOCK: see Std2.txt, "DOS DATE/TIME CONVERSION".
+----- END BIOS COLOR HELPERS -----
+
+INTEGRATION NOTE
+The project is a single EMU8086/DOS assembly program. Feature routines call shared code and use shared state; keep edits in the marked locations in secure_message.asm and recompile the full source there.

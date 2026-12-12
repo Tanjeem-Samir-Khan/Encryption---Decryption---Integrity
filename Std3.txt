@@ -1,0 +1,368 @@
+STD3 - Message Integrity Verification and Encryption Key Rotation
+=================================================================
+
+PURPOSE / TASK DESCRIPTION
+Protect message ciphertext with CRC-16/CCITT-FALSE (polynomial 1021h, initial value FFFFh, no reflection, xor-out 0000h). Verify the known vector 123456789 -> 29B1h and demonstrate one-byte tamper detection. Rotate a selected message's key only after verifying its current key, then recalculate the CRC.
+
+RESPONSIBILITIES
+- Implement CRC calculation over the stored ciphertext and preserve the expected checksum for integrity comparison.
+- Run the 123456789 reference-vector self-test and demonstrate that changing one byte in a temporary copy fails CRC without altering the stored message.
+- Require explicit message selection and the selected message's current key before rotation; reject locked or CRC-invalid messages.
+- Restore and re-encrypt the selected range with the new key, then save the recalculated CRC and integrity state.
+- Explain CRC's limitations: it detects accidental/unauthorized changes only when the saved checksum is trusted; it is not keyed authentication.
+
+ASSEMBLY LOCATIONS IN secure_message.asm
+- integrity_menu: CRC self-test, stored-message verification, and temporary-copy tamper demonstration.
+- calculate_checksum and crc16: CRC-16/CCITT-FALSE calculation over ciphertext.
+- crc_self_test and print_hex_word: 29B1h reference vector output.
+- rotate_menu: current-key verification, selected-range re-encryption, and checksum recalculation.
+- print_hex_byte is a shared formatter (Std1 uses it for ciphertext display).
+
+PRESENTATION PLAN
+1. State the CRC parameters and show 123456789 producing 29B1h.
+2. Select a message and run option 5; explain that the altered temporary copy fails while the original stays readable.
+3. Rotate the selected message with its current key, enter a new key, and show that the CRC is recalculated.
+4. Try rotation with a wrong current key and explain how repeated wrong keys eventually tamper with and lock the message.
+5. Explain how CRC failure, key rotation, and recovery use the shared message state; mention that CRC-16 is not cryptographic authentication.
+
+CODE GUIDE
+The excerpts below are copied from secure_message.asm and contain the complete routines assigned to this feature. They are references, not standalone programs. The integrated program remains secure_message.asm; use its STD code-block comments as the edit locations. Do not paste an entire excerpt over the complete program.
+
+SHARED ROUTINE DEPENDENCIES
+- print_hex_byte is shared with Std1's ciphertext renderer.
+- save_current_message/load_current_message are Std2 storage helpers used to persist CRC and integrity state.
+- encrypt_selected_range and msg_plain are Std1/shared encryption state used to build ciphertext under the new key.
+- Option 4 recovery is implemented in select_menu and uses the current key plus the CRC routine to rebuild and validate ciphertext.
+
+DATA DECLARATIONS USED BY THESE EXCERPTS (copied from secure_message.asm)
+These declarations are the data dependencies referenced directly by the excerpts.
+----- DATA DECLARATIONS BEGIN -----
+msg_plain db 82 dup (0)
+msg_enc db 82 dup (0)
+tamper_buffer db 80 dup (0)
+text_len dw 0
+text_ready db 0
+message_count dw 0
+message_selected db 0
+key_value dw 29
+wrong_attempts db 0
+locked db 0
+checksum dw 0
+checksum_new dw 0
+integrity_ok db 1
+select_start dw 0
+select_end dw 0
+hex_digits db '0123456789ABCDEF'
+crc_test_text db '123456789'
+prompt_currentkey db 13,10,'Enter current key for this message (0-255): $'
+prompt_newkey db 13,10,'Enter new 8-bit key (0-255): $'
+msg_select_for_feature db 13,10,'Select a stored message with option 2 before using this feature.$'
+msg_rotate_locked db 13,10,'Message is locked; use option 4 and the current key to recover it.$'
+number_value dw 0
+err_nomsg db 13,10,'Error: No encrypted message exists.$'
+err_integrity db 13,10,'Result: INTEGRITY FAILED - message was modified.$'
+ok_integrity db 13,10,'Result: INTEGRITY OK.$'
+ok_rotate db 13,10,'Key rotated; CRC-16 recalculated.$'
+msg_tamper_detected db 13,10,'TAMPER DEMO: altered copy failed CRC; stored message is unchanged.$'
+msg_tamper_missed db 13,10,'TAMPER DEMO: altered copy unexpectedly passed CRC.$'
+msg_no_cipher db 13,10,'Empty message has no ciphertext byte for the tamper demo.$'
+msg_badkey db 13,10,'Key must be between 0 and 255.$'
+msg_crc_test db 13,10,'CRC-16/CCITT-FALSE test for 123456789: $'
+msg_crc_pass db ' PASS (expected 29B1h)',13,10,'$'
+msg_crc_fail db ' FAIL',13,10,'$'
+----- DATA DECLARATIONS END -----
+
+ASSIGNED ASSEMBLY CODE (verbatim excerpts)
+
+----- INTEGRITY TEST AND KEY ROTATION | from label integrity_menu up to (but not including) status_menu -----
+integrity_menu:
+    cmp message_count, 0
+    je integrity_no_message
+    cmp message_selected, 1
+    jne integrity_select_required
+    cmp text_ready, 1
+    jne integrity_no_message
+
+    call crc_self_test
+
+; Verify first
+    call calculate_checksum
+    cmp dx, checksum
+    jne integrity_failed
+
+    mov dx, offset ok_integrity
+    mov ah, 09h
+    int 21h
+    mov integrity_ok, 1
+    call save_current_message
+    jmp damage_prompt
+
+integrity_failed:
+    mov dx, offset err_integrity
+    mov ah, 09h
+    int 21h
+    mov integrity_ok, 0
+    call save_current_message
+    jmp menu_loop
+
+damage_prompt:
+; Test detection using a temporary copy so the stored message remains readable.
+    cmp text_len, 0
+    je integrity_empty_message
+    mov si, 0
+    mov cx, text_len
+integrity_copy_loop:
+    mov al, msg_enc[si]
+    mov tamper_buffer[si], al
+    inc si
+    loop integrity_copy_loop
+
+    mov si, select_start
+    dec si
+    mov al, tamper_buffer[si]
+    xor al, 1
+    mov tamper_buffer[si], al
+    mov si, offset tamper_buffer
+    mov cx, text_len
+    call crc16
+    cmp ax, checksum
+    je integrity_tamper_missed
+    mov dx, offset msg_tamper_detected
+    jmp integrity_tamper_report
+
+integrity_tamper_missed:
+    mov dx, offset msg_tamper_missed
+integrity_tamper_report:
+    mov ah, 09h
+    int 21h
+    mov si, 0
+    mov cx, 80
+    xor al, al
+integrity_clear_tamper:
+    mov tamper_buffer[si], al
+    inc si
+    loop integrity_clear_tamper
+    jmp menu_loop
+
+integrity_empty_message:
+    mov dx, offset msg_no_cipher
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+integrity_no_message:
+    mov dx, offset err_nomsg
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+integrity_select_required:
+    mov dx, offset msg_select_for_feature
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+; Student 3 code location: rotate the selected range's key and update its CRC.
+rotate_menu:
+    cmp message_count, 0
+    je rotate_no_message
+    cmp message_selected, 1
+    jne rotate_select_required
+    cmp text_ready, 1
+    jne rotate_no_message
+    cmp locked, 1
+    je rotate_locked
+
+    mov dx, offset prompt_currentkey
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 255
+    ja rotate_wrong_current
+    mov ax, number_value
+    cmp ax, key_value
+    jne rotate_wrong_current
+    mov wrong_attempts, 0
+    call save_current_message
+
+    call calculate_checksum
+    cmp dx, checksum
+    jne rotate_integrity_error
+
+    mov dx, offset prompt_newkey
+    mov ah, 09h
+    int 21h
+    call read_decimal
+    cmp number_value, 255
+    ja rotate_bad_key
+
+    mov si, select_start
+    dec si
+rotate_restore_loop:
+    mov ax, select_end
+    cmp si, ax
+    jae rotate_restore_done
+    mov al, msg_plain[si]
+    mov msg_enc[si], al
+    inc si
+    jmp rotate_restore_loop
+rotate_restore_done:
+
+    mov ax, number_value
+    mov key_value, ax
+
+    call encrypt_selected_range
+    call calculate_checksum
+    mov checksum, ax
+    mov integrity_ok, 1
+    call save_current_message
+
+    mov dx, offset ok_rotate
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+rotate_bad_key:
+    mov dx, offset msg_badkey
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+rotate_wrong_current:
+    call record_wrong_key
+    jmp menu_loop
+
+rotate_integrity_error:
+    mov integrity_ok, 0
+    call save_current_message
+    mov dx, offset err_integrity
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+rotate_no_message:
+    mov dx, offset err_nomsg
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+rotate_select_required:
+    mov dx, offset msg_select_for_feature
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+
+rotate_locked:
+    mov dx, offset msg_rotate_locked
+    mov ah, 09h
+    int 21h
+    jmp menu_loop
+; <<< END STD3 INTEGRITY/ROTATION BLOCK.
+
+; ======================== STATUS ========================
+; Student 1 display code location: colored message-status table.
+; >>> STD1 CODE BLOCK: see Std1.txt, "COLORED MESSAGE-STATUS TABLE".
+----- END INTEGRITY TEST AND KEY ROTATION -----
+
+----- CHECKSUM, CRC-16, REFERENCE TEST, AND HEX OUTPUT | from label calculate_checksum up to (but not including) print_color_char -----
+calculate_checksum:
+    mov si, offset msg_enc
+    mov cx, text_len
+    call crc16
+    mov checksum_new, ax
+    mov dx, ax
+    ret
+
+; Student 3 code location: CRC-16/CCITT-FALSE and the reference-vector check.
+; CRC-16/CCITT-FALSE: poly=1021h, init=FFFFh, refin/refout=false, xorout=0.
+; Input DS:SI and CX byte count; returns CRC in AX.
+crc16:
+    push bx
+    push cx
+    push si
+    push di
+    mov di, cx
+    mov ax, 0FFFFh
+crc16_byte:
+    cmp di, 0
+    je crc16_done
+    mov bl, [si]
+    xor ah, bl
+    mov cx, 8
+crc16_bit:
+    shl ax, 1
+    jnc crc16_no_poly
+    xor ax, 1021h
+crc16_no_poly:
+    loop crc16_bit
+    inc si
+    dec di
+    jmp crc16_byte
+crc16_done:
+    pop di
+    pop si
+    pop cx
+    pop bx
+    ret
+
+crc_self_test:
+    mov dx, offset msg_crc_test
+    mov ah, 09h
+    int 21h
+    mov si, offset crc_test_text
+    mov cx, 9
+    call crc16
+    call print_hex_word
+    cmp ax, 29B1h
+    jne crc_self_test_failed
+    mov dx, offset msg_crc_pass
+    mov ah, 09h
+    int 21h
+    ret
+crc_self_test_failed:
+    mov dx, offset msg_crc_fail
+    mov ah, 09h
+    int 21h
+    ret
+
+print_hex_word:
+    push ax
+    mov al, ah
+    call print_hex_byte
+    pop ax
+    call print_hex_byte
+    ret
+
+print_hex_byte:
+    push ax
+    push bx
+    push si
+    mov bl, al
+    mov cl, 4
+    shr al, cl
+    and al, 0Fh
+    xor ah, ah
+    mov si, ax
+    mov dl, hex_digits[si]
+    mov ah, 02h
+    int 21h
+    mov al, bl
+    and al, 0Fh
+    xor ah, ah
+    mov si, ax
+    mov dl, hex_digits[si]
+    mov ah, 02h
+    int 21h
+    pop si
+    pop bx
+    pop ax
+    ret
+; <<< END STD3 CRC SUPPORT BLOCK.
+
+; Student 1 display helper: write highlighted characters with BIOS INT 10h.
+; Input AL character and BL text attribute. Advance cursor after INT 10h/09h.
+; >>> STD1 CODE BLOCK: see Std1.txt, "BIOS COLOR HELPERS".
+----- END CHECKSUM, CRC-16, REFERENCE TEST, AND HEX OUTPUT -----
+
+INTEGRATION NOTE
+The project is a single EMU8086/DOS assembly program. Feature routines call shared code and use shared state; keep edits in the marked locations in secure_message.asm and recompile the full source there.

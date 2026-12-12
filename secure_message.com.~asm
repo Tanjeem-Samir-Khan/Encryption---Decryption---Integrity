@@ -1,0 +1,782 @@
+org 100h
+jmp main
+
+; ======================== DATA ========================
+msg_plain db 82 dup (0)
+msg_enc db 82 dup (0)
+text_len dw 0
+text_ready db 0
+key_value dw 29
+new_key dw 0
+unlock_time dw 0
+expiry_time dw 99
+clock_value dw 0
+read_limit dw 3
+read_count dw 0
+checksum dw 0
+checksum_new dw 0
+integrity_ok db 1
+select_start dw 0
+select_end dw 0
+
+menu_title db 13,10,'=== SECURE MESSAGE SHARING ===',13,10,'$'
+menu_text db 13,10
+db '1. Encrypt new message',13,10
+db '2. Set unlock and expiry times',13,10
+db '3. Read/decrypt message',13,10
+db '4. Select encrypted portion',13,10
+db '5. Verify integrity / simulate damage',13,10
+db '6. Rotate key',13,10
+db '7. Set read limit',13,10
+db '8. Advance simulated clock',13,10
+db '9. Show status',13,10
+db '0. Exit',13,10,13,10,'Choice: $'
+
+prompt_msg db 13,10,'Enter message (maximum 80 characters):',13,10,'$'
+prompt_key db 13,10,'Enter key (0-255): $'
+prompt_unlock db 13,10,'Enter unlock time (0-99): $'
+prompt_expiry db 13,10,'Enter expiry time (0-99): $'
+prompt_limit db 13,10,'Enter maximum successful reads: $'
+prompt_start db 13,10,'Enter starting character (1-based): $'
+prompt_end db 13,10,'Enter ending character (1-based): $'
+prompt_newkey db 13,10,'Enter new key (0-255): $'
+
+input_buffer db 82,0,82 dup ('$')
+dec_buffer db 6,0,6 dup ('$')
+choice db 0
+number_value dw 0
+position dw 0
+
+err_nomsg db 13,10,'Error: No encrypted message exists.$'
+err_limits db 13,10,'Error: The message cannot be read now.$'
+err_limit db 13,10,'Error: Read limit reached.$'
+err_integrity db 13,10,'Result: INTEGRITY FAILED - message was modified.$'
+ok_integrity db 13,10,'Result: INTEGRITY OK.$'
+ok_encrypt db 13,10,'Message encrypted successfully.$'
+ok_rotate db 13,10,'Key rotated and message re-encrypted successfully.$'
+ok_select db 13,10,'Encrypted portion selected.$'
+msg_cipher db 13,10,'Cipher text: $'
+msg_plainout db 13,10,'Plain text: $'
+msg_damaged db 13,10,'One encrypted byte was changed for testing.$'
+msg_notallowed db 13,10,'The message is locked or expired.$'
+msg_readcount db 13,10,'Successful reads exhausted.$'
+
+status_title db 13,10,'--- STATUS ---',13,10,'$'
+status_key db 'Key: $'
+status_clock db 'Clock: $'
+status_unlock db 'Unlock: $'
+status_expiry db 'Expiry: $'
+status_limit db 'Read limit: $'
+status_reads db 'Reads: $'
+status_len db 'Message length: $'
+status_select db 'Selected portion: $'
+status_integrity db 'Integrity: $'
+status_ready db 'Message state: ready',13,10,'$'
+status_empty db 'Message state: empty',13,10,'$'
+status_valid db 'VALID',13,10,'$'
+status_invalid db 'MODIFIED',13,10,'$'
+newline db 13,10,'$'
+comma db ', $'
+
+; ======================== CODE ========================
+
+main:
+mov ax, cs
+mov ds, ax
+
+menu_loop:
+mov dx, offset menu_title
+mov ah, 09h
+int 21h
+
+mov dx, offset menu_text
+mov ah, 09h
+int 21h
+
+mov ah, 01h
+int 21h
+mov choice, al
+
+cmp choice, '1'
+je encrypt_menu
+cmp choice, '2'
+je times_menu
+cmp choice, '3'
+je read_menu
+cmp choice, '4'
+je select_menu
+cmp choice, '5'
+je integrity_menu
+cmp choice, '6'
+je rotate_menu
+cmp choice, '7'
+je limit_menu
+cmp choice, '8'
+je advance_menu
+cmp choice, '9'
+je status_menu
+cmp choice, '0'
+je exit_program
+
+jmp menu_loop
+
+; ======================== FEATURE 1 ========================
+; Dynamic encryption/decryption and partial encryption
+encrypt_menu:
+mov dx, offset prompt_msg
+mov ah, 09h
+int 21h
+
+mov dx, offset input_buffer
+mov ah, 0ah
+int 21h
+
+mov bl, input_buffer[1]
+mov bh, 0
+mov text_len, bx
+
+mov si, 0
+clear_message:
+cmp si, 82
+jae copy_plain
+mov msg_plain[si], 0
+mov msg_enc[si], 0
+inc si
+jmp clear_message
+
+copy_plain:
+mov si, 0
+copy_loop:
+cmp si, text_len
+jae copy_done
+mov al, input_buffer[si+2]
+mov msg_plain[si], al
+mov msg_enc[si], al
+inc si
+jmp copy_loop
+copy_done:
+mov si, text_len
+mov msg_plain[si], 0
+mov msg_enc[si], 0
+
+mov dx, offset prompt_key
+mov ah, 09h
+int 21h
+call read_decimal
+cmp number_value, 255
+ja encrypt_default_key
+mov ax, number_value
+mov key_value, ax
+jmp encrypt_all
+
+encrypt_default_key:
+mov key_value, 29
+
+encrypt_all:
+mov si, 0
+mov ax, key_value
+mov select_start, 1
+mov bx, text_len
+mov select_end, bx
+mov read_count, 0
+call encrypt_selected_range
+call calculate_checksum
+mov checksum, ax
+mov text_ready, 1
+mov integrity_ok, 1
+
+mov dx, offset ok_encrypt
+mov ah, 09h
+int 21h
+
+mov dx, offset msg_cipher
+mov ah, 09h
+int 21h
+call print_cipher
+jmp menu_loop
+
+; Encrypt bytes in [start,end] using key XOR position.
+; Position is 1-based for the formula.
+encrypt_selected_range:
+mov ax, select_start
+cmp ax, 1
+jb encrypt_range_done
+mov bx, text_len
+cmp ax, bx
+ja encrypt_range_done
+
+mov ax, select_end
+cmp ax, 1
+jb encrypt_range_done
+mov bx, text_len
+cmp ax, bx
+ja encrypt_range_done
+
+mov ax, select_start
+mov bx, select_end
+cmp ax, bx
+ja encrypt_range_done
+
+mov position, ax
+encrypt_range_loop:
+mov ax, position
+cmp ax, select_end
+ja encrypt_range_done
+
+mov si, position
+dec si
+mov al, msg_enc[si]
+mov ah, 0
+mov bx, position
+mov cx, key_value
+xor cx, bx
+xor al, cl
+mov msg_enc[si], al
+
+inc position
+jmp encrypt_range_loop
+encrypt_range_done:
+ret
+
+; ======================== FEATURE 2 ========================
+; Scheduled access and read limit
+read_menu:
+cmp text_ready, 1
+jne read_no_message
+
+mov ax, read_count
+cmp ax, read_limit
+jae read_limit_reached
+
+mov ax, clock_value
+cmp ax, unlock_time
+jb read_not_allowed
+cmp ax, expiry_time
+ja read_not_allowed
+
+call calculate_checksum
+cmp dx, checksum
+jne read_integrity_error
+
+mov dx, offset msg_plainout
+mov ah, 09h
+int 21h
+call print_plain
+
+inc read_count
+jmp menu_loop
+
+read_no_message:
+mov dx, offset err_nomsg
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+read_limit_reached:
+mov dx, offset msg_readcount
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+read_not_allowed:
+mov dx, offset msg_notallowed
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+read_integrity_error:
+mov integrity_ok, 0
+mov dx, offset err_integrity
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+times_menu:
+mov dx, offset prompt_unlock
+mov ah, 09h
+int 21h
+call read_decimal
+mov ax, number_value
+cmp ax, 99
+ja times_invalid
+mov unlock_time, ax
+
+mov dx, offset prompt_expiry
+mov ah, 09h
+int 21h
+call read_decimal
+mov ax, number_value
+cmp ax, 99
+ja times_invalid
+mov expiry_time, ax
+
+mov ax, unlock_time
+cmp ax, expiry_time
+ja times_swap
+jmp menu_loop
+
+times_swap:
+mov ax, unlock_time
+mov bx, expiry_time
+mov unlock_time, bx
+mov expiry_time, ax
+jmp menu_loop
+
+times_invalid:
+mov unlock_time, 0
+mov expiry_time, 99
+jmp menu_loop
+
+limit_menu:
+mov dx, offset prompt_limit
+mov ah, 09h
+int 21h
+call read_decimal
+mov ax, number_value
+cmp ax, 99
+ja limit_default
+mov read_limit, ax
+mov read_count, 0
+jmp menu_loop
+
+limit_default:
+mov read_limit, 3
+mov read_count, 0
+jmp menu_loop
+
+advance_menu:
+inc clock_value
+mov ax, clock_value
+cmp ax, 100
+jb advance_done
+mov clock_value, 0
+advance_done:
+jmp menu_loop
+
+; ======================== FEATURE 3 ========================
+; Selective encryption, integrity, and key rotation
+select_menu:
+cmp text_ready, 1
+jne select_no_message
+
+mov dx, offset prompt_start
+mov ah, 09h
+int 21h
+call read_decimal
+mov ax, number_value
+mov select_start, ax
+
+mov dx, offset prompt_end
+mov ah, 09h
+int 21h
+call read_decimal
+mov ax, number_value
+mov select_end, ax
+
+mov ax, select_start
+cmp ax, 1
+jb select_invalid
+mov bx, text_len
+cmp ax, bx
+ja select_invalid
+
+mov ax, select_end
+cmp ax, 1
+jb select_invalid
+mov bx, text_len
+cmp ax, bx
+ja select_invalid
+
+mov ax, select_start
+cmp ax, select_end
+ja select_invalid
+
+mov si, 0
+restore_loop:
+cmp si, text_len
+jae restore_done
+mov al, msg_plain[si]
+mov msg_enc[si], al
+inc si
+jmp restore_loop
+restore_done:
+call encrypt_selected_range
+call calculate_checksum
+mov checksum, ax
+mov integrity_ok, 1
+
+mov dx, offset ok_select
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+select_no_message:
+mov dx, offset err_nomsg
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+select_invalid:
+mov select_start, 1
+mov bx, text_len
+mov select_end, bx
+jmp menu_loop
+
+integrity_menu:
+cmp text_ready, 1
+jne integrity_no_message
+
+; Verify first
+call calculate_checksum
+cmp dx, checksum
+jne integrity_failed
+
+mov dx, offset ok_integrity
+mov ah, 09h
+int 21h
+mov integrity_ok, 1
+jmp damage_prompt
+
+integrity_failed:
+mov dx, offset err_integrity
+mov ah, 09h
+int 21h
+mov integrity_ok, 0
+
+damage_prompt:
+; Simulate unauthorized modification of the first encrypted character
+cmp text_len, 0
+je integrity_no_message
+mov si, 0
+mov al, msg_enc[si]
+xor al, 1
+mov msg_enc[si], al
+mov integrity_ok, 0
+mov dx, offset msg_damaged
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+integrity_no_message:
+mov dx, offset err_nomsg
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+rotate_menu:
+cmp text_ready, 1
+jne rotate_no_message
+
+mov dx, offset prompt_newkey
+mov ah, 09h
+int 21h
+call read_decimal
+cmp number_value, 255
+ja rotate_done
+
+; Decrypt existing text back to plaintext (using old key)
+mov si, 0
+rotate_restore_loop:
+cmp si, text_len
+jae rotate_restore_done
+mov al, msg_plain[si]
+mov msg_enc[si], al
+inc si
+jmp rotate_restore_loop
+rotate_restore_done:
+
+mov ax, number_value
+mov key_value, ax
+
+mov si, 0
+rotate_encrypt_loop:
+cmp si, text_len
+jae rotate_encrypt_done
+mov bx, si
+inc bx
+mov ax, key_value
+mov cl, al
+mov dl, bl
+xor cl, dl
+xor al, cl
+mov msg_enc[si], al
+inc si
+jmp rotate_encrypt_loop
+rotate_encrypt_done:
+
+mov select_start, 1
+mov bx, text_len
+mov select_end, bx
+call calculate_checksum
+mov checksum, ax
+mov integrity_ok, 1
+
+mov dx, offset ok_rotate
+mov ah, 09h
+int 21h
+rotate_done:
+jmp menu_loop
+
+rotate_no_message:
+mov dx, offset err_nomsg
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+; ======================== STATUS ========================
+status_menu:
+mov dx, offset status_title
+mov ah, 09h
+int 21h
+
+mov dx, offset status_key
+mov ah, 09h
+int 21h
+mov ax, key_value
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_clock
+mov ah, 09h
+int 21h
+mov ax, clock_value
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_unlock
+mov ah, 09h
+int 21h
+mov ax, unlock_time
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_expiry
+mov ah, 09h
+int 21h
+mov ax, expiry_time
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_limit
+mov ah, 09h
+int 21h
+mov ax, read_limit
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_reads
+mov ah, 09h
+int 21h
+mov ax, read_count
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_len
+mov ah, 09h
+int 21h
+mov ax, text_len
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_select
+mov ah, 09h
+int 21h
+mov ax, select_start
+call print_decimal
+mov dx, offset comma
+mov ah, 09h
+int 21h
+mov ax, select_end
+call print_decimal
+
+mov dx, offset newline
+mov ah, 09h
+int 21h
+
+mov dx, offset status_integrity
+mov ah, 09h
+int 21h
+cmp integrity_ok, 1
+je status_integrity_valid
+mov dx, offset status_invalid
+mov ah, 09h
+int 21h
+jmp status_message_state
+status_integrity_valid:
+mov dx, offset status_valid
+mov ah, 09h
+int 21h
+
+status_message_state:
+cmp text_ready, 1
+je status_ready_state
+mov dx, offset status_empty
+mov ah, 09h
+int 21h
+jmp menu_loop
+status_ready_state:
+mov dx, offset status_ready
+mov ah, 09h
+int 21h
+jmp menu_loop
+
+; ======================== UTILITIES ========================
+read_decimal:
+mov dx, offset dec_buffer
+mov ah, 0ah
+int 21h
+
+mov bl, dec_buffer[1]
+mov bh, 0
+mov number_value, 0
+mov si, 0
+read_dec_loop:
+cmp si, bx
+jae read_dec_done
+mov al, dec_buffer[si+2]
+cmp al, '0'
+jb read_dec_done
+cmp al, '9'
+ja read_dec_done
+
+sub al, '0'
+mov ah, 0
+mov cx, number_value
+mov dx, 10
+push ax
+mov ax, cx
+mul dx
+pop cx
+add ax, cx
+mov number_value, ax
+inc si
+jmp read_dec_loop
+read_dec_done:
+mov ah, 02h
+mov dl, 13
+int 21h
+mov dl, 10
+int 21h
+ret
+
+print_decimal:
+mov cx, 0
+mov bx, 10
+print_push:
+mov dx, 0
+div bx
+push dx
+inc cx
+cmp ax, 0
+jne print_push
+print_pop:
+pop dx
+add dl, '0'
+mov ah, 02h
+int 21h
+loop print_pop
+ret
+
+print_cipher:
+cmp text_len, 0
+je print_cipher_done
+mov si, 0
+print_cipher_loop:
+cmp si, text_len
+jae print_cipher_done
+mov al, msg_enc[si]
+mov ah, 02h
+mov dl, al
+int 21h
+inc si
+jmp print_cipher_loop
+print_cipher_done:
+mov dx, offset newline
+mov ah, 09h
+int 21h
+ret
+
+print_plain:
+cmp text_len, 0
+je print_plain_done
+mov si, 0
+print_plain_loop:
+cmp si, text_len
+jae print_plain_done
+mov al, msg_enc[si]
+
+mov bx, si
+inc bx
+cmp bx, select_start
+jb print_plain_direct
+cmp bx, select_end
+ja print_plain_direct
+
+; Decrypt only the selected cipher range.
+mov dl, al
+mov ax, key_value
+mov cl, al
+xor cl, bl
+xor dl, cl
+mov al, dl
+
+print_plain_direct:
+mov ah, 02h
+mov dl, al
+int 21h
+inc si
+jmp print_plain_loop
+print_plain_done:
+mov dx, offset newline
+mov ah, 09h
+int 21h
+ret
+
+calculate_checksum:
+mov checksum_new, 0
+mov si, 0
+checksum_loop:
+cmp si, text_len
+jae checksum_done
+mov al, msg_enc[si]
+mov ah, 0
+add checksum_new, ax
+mov ax, si
+inc ax
+add checksum_new, ax
+inc si
+jmp checksum_loop
+checksum_done:
+mov ax, checksum_new
+mov dx, ax
+ret
+
+exit_program:
+mov ah, 4ch
+int 21h
+
+
+
+
+; [SOURCE]: C:\Users\User\Documents\SecureMessageEMU8086\secure_message.asm
